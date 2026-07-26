@@ -1,0 +1,168 @@
+openapi: 3.0.3
+
+info:
+  title: Order Processing Platform API
+  version: 0.1.0
+  description: >
+    注文処理を題材としたバックエンドポートフォリオの API 仕様。
+    DDD、ドメインイベント、Outbox pattern、RabbitMQ による非同期メッセージング、
+    受信側冪等性、CQRS を意識した設計を示す。
+
+servers:
+  - url: http://localhost:8080
+    description: ローカル開発サーバ
+
+tags:
+  - name: Orders
+    description: 注文作成に関する API。
+
+paths:
+  /orders:
+    post:
+      tags:
+        - Orders
+      summary: Create order
+      operationId: createOrder
+      description: >
+        新しい注文を作成し、商品確保プロセスを開始する。
+
+        この API では、Order 集約の作成、商品確保要求への状態遷移、
+        Order の保存、DomainEvent から変換した OutboxMessage の保存までを行う。
+
+        RabbitMQ への publish は、この API の同期処理内では行わない。
+        commit 後に OutboxPublisher が OutboxMessage を取得し、RabbitMQ へ非同期に publish する。
+      requestBody:
+        required: true
+        description: 作成する注文の内容。
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+            examples:
+              default:
+                summary: Create order request
+                value:
+                  customerId: "customer-001"
+                  orderLines:
+                    - productId: "product-001"
+                      quantity: 2
+                    - productId: "product-002"
+                      quantity: 1
+      responses:
+        '201':
+          description: 注文を作成し、商品確保待ち状態へ遷移した。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateOrderResponse'
+              examples:
+                default:
+                  summary: Created order
+                  value:
+                    orderId: "01JCK7X7T4Q8J9N7ZK2M4E5A9B"
+                    status: "AWAITING_INVENTORY_RESERVATION"
+        '400':
+          description: リクエスト内容が不正。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                emptyOrderLines:
+                  summary: Empty order lines
+                  value:
+                    code: "INVALID_REQUEST"
+                    message: "orderLines must not be empty"
+        '500':
+          description: 想定外のサーバーエラー。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                internalServerError:
+                  summary: Internal server error
+                  value:
+                    code: "INTERNAL_SERVER_ERROR"
+                    message: "unexpected error occurred"
+
+components:
+  schemas:
+    CreateOrderRequest:
+      type: object
+      description: 注文作成リクエスト。
+      required:
+        - customerId
+        - orderLines
+      properties:
+        customerId:
+          type: string
+          minLength: 1
+          description: 注文を行う顧客の識別子。
+          example: "customer-001"
+        orderLines:
+          type: array
+          minItems: 1
+          description: 注文行。1つ以上の商品を指定する。
+          items:
+            $ref: '#/components/schemas/CreateOrderLineRequest'
+
+    CreateOrderLineRequest:
+      type: object
+      description: 注文行。
+      required:
+        - productId
+        - quantity
+      properties:
+        productId:
+          type: string
+          minLength: 1
+          description: 注文対象商品の識別子。
+          example: "product-001"
+        quantity:
+          type: integer
+          format: int32
+          minimum: 1
+          description: 注文数量。1以上の整数。
+          example: 2
+
+    CreateOrderResponse:
+      type: object
+      description: 注文作成レスポンス。
+      required:
+        - orderId
+        - status
+      properties:
+        orderId:
+          type: string
+          description: 作成された注文の識別子。
+          example: "01JCK7X7T4Q8J9N7ZK2M4E5A9B"
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+
+    OrderStatus:
+      type: string
+      description: 注文状態。
+      enum:
+        - RECEIVED
+        - AWAITING_INVENTORY_RESERVATION
+        - AWAITING_PAYMENT_CONFIRMATION
+        - CONFIRMED
+        - CANCELLED
+      example: "AWAITING_INVENTORY_RESERVATION"
+
+    ErrorResponse:
+      type: object
+      description: エラーレスポンス。
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: エラーコード。
+          example: "INVALID_REQUEST"
+        message:
+          type: string
+          description: エラーメッセージ。
+          example: "orderLines must not be empty"
