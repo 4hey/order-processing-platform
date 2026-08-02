@@ -1339,12 +1339,19 @@ io.github._hey.order_processing_platform
       model
       event
     application
-      CreateOrderService
-      HandleInventoryReservationResultService
-      HandlePaymentConfirmationResultService
-      InventoryReservationResultHandler
-      PaymentConfirmationResultHandler
+      command
+      result
+      service
+      port
+      outbox
+        payload
+      inbox
+      exception
+      handler
+      retry
+      publisher
     infrastructure
+      id
       persistence
       messaging
 
@@ -1366,19 +1373,6 @@ io.github._hey.order_processing_platform
       messaging
       simulator
 
-  messaging
-    outbox
-      OutboxMessage
-      OutboxMessageStatus
-      OutboxMessageRepository
-      OutboxPublisher
-    inbox
-      ProcessedMessage
-      ProcessedMessageRepository
-    retry
-      OptimisticLockRetryExecutor
-    rabbitmq
-
   operations
     inspection
       application
@@ -1395,14 +1389,16 @@ io.github._hey.order_processing_platform
 
 境界間連携は RabbitMQ message を介して行う。
 
-`messaging.outbox` は、OutboxMessage の保存、取得、RabbitMQ への publish を扱う。
+`ordering.application.outbox` は、Ordering Context で発生した配送対象 DomainEvent を OutboxMessage に変換する application model / mapper を扱う。
 
-`OutboxPublisher` は `messaging.outbox` に配置する。
-これは特定の業務 module に属する業務ロジックではなく、OutboxMessage を RabbitMQ に配送する messaging infrastructure component である。
+`ordering.application.port.OutboxMessageRepository` は、Ordering Context の application service が OutboxMessage を保存するための port である。
 
-`messaging.inbox` は、受信 message の処理済み記録を扱う。
+`ordering.application.messaging.publisher.OutboxPublisher` は、保存済み OutboxMessage を RabbitMQ に配送する application component として扱う。
+これは特定の業務 module に属する業務ロジックではなく、OutboxMessage を RabbitMQ に配送する messaging component である。
 
-`messaging.retry` は、楽観ロック競合など、message 処理における技術的な再試行制御を扱う。
+`ordering.application.messaging.inbox` は、受信 message の処理済み記録を扱う。
+
+`ordering.application.retry` は、Ordering Context の result handling で発生する楽観ロック競合の再試行制御を扱う。
 
 `operations.inspection` は、運用者向け Query Model / Inspection View を扱う module とする。
 
