@@ -23,6 +23,7 @@ public class Order {
 	private OrderStatus status;
 	private CancellationReason cancellationReason;
 	private final Instant createdAt;
+	private Instant statusChangedAt;
 	private Instant confirmedAt;
 	private Instant cancelledAt;
 	private final List<DomainEvent> domainEvents = new ArrayList<>();
@@ -37,12 +38,67 @@ public class Order {
 		this.customerId = customerId;
 		this.orderLines = List.copyOf(orderLines);
 		this.createdAt = createdAt;
+		this.statusChangedAt = createdAt;
 		this.status = OrderStatus.RECEIVED;
 		this.domainEvents.add(new OrderReceived(orderId, customerId, createdAt));
 	}
 
+	private Order(
+			OrderId orderId,
+			CustomerId customerId,
+			List<OrderLine> orderLines,
+			OrderStatus status,
+			CancellationReason cancellationReason,
+			Instant createdAt,
+			Instant statusChangedAt,
+			Instant confirmedAt,
+			Instant cancelledAt
+	) {
+		validateOrderId(orderId);
+		validateCustomerId(customerId);
+		validateOrderLines(orderLines);
+		validateStatus(status);
+		validateInstant(createdAt, "createdAt");
+		validateInstant(statusChangedAt, "statusChangedAt");
+		validateReconstructedState(createdAt, statusChangedAt, status, cancellationReason, confirmedAt, cancelledAt);
+
+		this.orderId = orderId;
+		this.customerId = customerId;
+		this.orderLines = List.copyOf(orderLines);
+		this.status = status;
+		this.cancellationReason = cancellationReason;
+		this.createdAt = createdAt;
+		this.statusChangedAt = statusChangedAt;
+		this.confirmedAt = confirmedAt;
+		this.cancelledAt = cancelledAt;
+	}
+
 	public static Order create(OrderId orderId, CustomerId customerId, List<OrderLine> orderLines, Instant createdAt) {
 		return new Order(orderId, customerId, orderLines, createdAt);
+	}
+
+	public static Order reconstruct(
+			OrderId orderId,
+			CustomerId customerId,
+			List<OrderLine> orderLines,
+			OrderStatus status,
+			CancellationReason cancellationReason,
+			Instant createdAt,
+			Instant statusChangedAt,
+			Instant confirmedAt,
+			Instant cancelledAt
+	) {
+		return new Order(
+				orderId,
+				customerId,
+				orderLines,
+				status,
+				cancellationReason,
+				createdAt,
+				statusChangedAt,
+				confirmedAt,
+				cancelledAt
+		);
 	}
 
 	public void requestInventoryReservation(Instant requestedAt) {
@@ -50,6 +106,7 @@ public class Order {
 		requireStatus(OrderStatus.RECEIVED, "order must be received");
 
 		this.status = OrderStatus.AWAITING_INVENTORY_RESERVATION;
+		this.statusChangedAt = requestedAt;
 		this.domainEvents.add(new InventoryReservationRequired(orderId, orderLines, requestedAt));
 	}
 
@@ -66,6 +123,7 @@ public class Order {
 		requireStatus(OrderStatus.AWAITING_INVENTORY_RESERVATION, "order must be awaiting inventory reservation");
 
 		this.status = OrderStatus.AWAITING_PAYMENT_CONFIRMATION;
+		this.statusChangedAt = requestedAt;
 		this.domainEvents.add(new PaymentConfirmationRequired(orderId, customerId, requestedAt));
 	}
 
@@ -81,6 +139,7 @@ public class Order {
 		requireStatus(OrderStatus.AWAITING_PAYMENT_CONFIRMATION, "order must be awaiting payment confirmation");
 
 		this.status = OrderStatus.CONFIRMED;
+		this.statusChangedAt = confirmedAt;
 		this.confirmedAt = confirmedAt;
 		Instant occurredAt = confirmedAt;
 		this.domainEvents.add(new OrderConfirmed(orderId, customerId, confirmedAt, occurredAt));
@@ -121,6 +180,10 @@ public class Order {
 
 	public Instant createdAt() {
 		return createdAt;
+	}
+
+	public Instant statusChangedAt() {
+		return statusChangedAt;
 	}
 
 	public Instant confirmedAt() {
@@ -180,6 +243,71 @@ public class Order {
 		}
 	}
 
+	private static void validateStatus(OrderStatus status) {
+		if (status == null) {
+			throw new DomainException("status is required");
+		}
+	}
+
+	private static void validateReconstructedState(
+			Instant createdAt,
+			Instant statusChangedAt,
+			OrderStatus status,
+			CancellationReason cancellationReason,
+			Instant confirmedAt,
+			Instant cancelledAt
+	) {
+		validateCancellationReason(status, cancellationReason);
+		validateConfirmedAt(status, confirmedAt);
+		validateCancelledAt(status, cancelledAt);
+		validateStatusChangedAt(createdAt, statusChangedAt, status, confirmedAt, cancelledAt);
+	}
+
+	private static void validateCancellationReason(OrderStatus status, CancellationReason cancellationReason) {
+		if (status == OrderStatus.CANCELLED && cancellationReason == null) {
+			throw new DomainException("cancellationReason is required for cancelled order");
+		}
+		if (status != OrderStatus.CANCELLED && cancellationReason != null) {
+			throw new DomainException("cancellationReason is allowed only for cancelled order");
+		}
+	}
+
+	private static void validateConfirmedAt(OrderStatus status, Instant confirmedAt) {
+		if (status == OrderStatus.CONFIRMED && confirmedAt == null) {
+			throw new DomainException("confirmedAt is required for confirmed order");
+		}
+		if (status != OrderStatus.CONFIRMED && confirmedAt != null) {
+			throw new DomainException("confirmedAt is allowed only for confirmed order");
+		}
+	}
+
+	private static void validateCancelledAt(OrderStatus status, Instant cancelledAt) {
+		if (status == OrderStatus.CANCELLED && cancelledAt == null) {
+			throw new DomainException("cancelledAt is required for cancelled order");
+		}
+		if (status != OrderStatus.CANCELLED && cancelledAt != null) {
+			throw new DomainException("cancelledAt is allowed only for cancelled order");
+		}
+	}
+
+	private static void validateStatusChangedAt(
+			Instant createdAt,
+			Instant statusChangedAt,
+			OrderStatus status,
+			Instant confirmedAt,
+			Instant cancelledAt
+	) {
+		if (statusChangedAt.isBefore(createdAt)) {
+			throw new DomainException("statusChangedAt must not be before createdAt");
+		}
+		if (status == OrderStatus.CONFIRMED && !statusChangedAt.equals(confirmedAt)) {
+			throw new DomainException("statusChangedAt must equal confirmedAt for confirmed order");
+		}
+		if (status == OrderStatus.CANCELLED && !statusChangedAt.equals(cancelledAt)) {
+			throw new DomainException("statusChangedAt must equal cancelledAt for cancelled order");
+		}
+	}
+
 	private void requireStatus(OrderStatus expectedStatus, String message) {
 		if (status != expectedStatus) {
 			throw new DomainException(message);
@@ -189,6 +317,7 @@ public class Order {
 	private void cancel(CancellationReason cancellationReason, Instant cancelledAt) {
 		this.status = OrderStatus.CANCELLED;
 		this.cancellationReason = cancellationReason;
+		this.statusChangedAt = cancelledAt;
 		this.cancelledAt = cancelledAt;
 		Instant occurredAt = cancelledAt;
 		this.domainEvents.add(new OrderCancelled(orderId, customerId, orderLines, cancellationReason, cancelledAt, occurredAt));

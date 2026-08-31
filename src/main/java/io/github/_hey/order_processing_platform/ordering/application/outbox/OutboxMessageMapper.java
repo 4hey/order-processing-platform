@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.stereotype.Component;
+
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
 import io.github._hey.order_processing_platform.ordering.application.outbox.payload.InventoryReservationRequiredPayload;
 import io.github._hey.order_processing_platform.ordering.application.outbox.payload.OrderCancelledPayload;
@@ -19,6 +21,7 @@ import io.github._hey.order_processing_platform.ordering.domain.event.OrderConfi
 import io.github._hey.order_processing_platform.ordering.domain.event.PaymentConfirmationRequired;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
 
+@Component
 public class OutboxMessageMapper {
 
 	private static final String ORDER_AGGREGATE_TYPE = "Order";
