@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
@@ -369,12 +370,24 @@ class CreateOrderServiceTest {
 		private final List<Order> savedOrders = new ArrayList<>();
 
 		@Override
+		public Optional<Order> findById(OrderId orderId) {
+			return savedOrders.stream()
+					.filter(order -> order.orderId().equals(orderId))
+					.findFirst();
+		}
+
+		@Override
 		public void save(Order order) {
 			savedOrders.add(order);
 		}
 	}
 
 	private static class FailingOrderRepository implements OrderRepository {
+
+		@Override
+		public Optional<Order> findById(OrderId orderId) {
+			return Optional.empty();
+		}
 
 		@Override
 		public void save(Order order) {

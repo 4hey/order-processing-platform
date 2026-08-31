@@ -20,6 +20,7 @@ import io.github._hey.order_processing_platform.ordering.domain.event.PaymentCon
 class OrderTest {
 
 	private static final Instant CREATED_AT = Instant.parse("2026-07-19T00:00:00Z");
+	private static final Instant BEFORE_CREATED_AT = Instant.parse("2026-07-18T23:59:59Z");
 	private static final Instant OCCURRED_AT = Instant.parse("2026-07-19T00:30:00Z");
 	private static final Instant CONFIRMED_AT = Instant.parse("2026-07-19T01:00:00Z");
 	private static final Instant CANCELLED_AT = Instant.parse("2026-07-19T01:30:00Z");
@@ -38,6 +39,7 @@ class OrderTest {
 		assertThat(order.status()).isEqualTo(OrderStatus.RECEIVED);
 		assertThat(order.cancellationReason()).isNull();
 		assertThat(order.createdAt()).isEqualTo(CREATED_AT);
+		assertThat(order.statusChangedAt()).isEqualTo(CREATED_AT);
 		assertThat(order.confirmedAt()).isNull();
 		assertThat(order.cancelledAt()).isNull();
 		assertThat(order.pullDomainEvents())
@@ -56,6 +58,7 @@ class OrderTest {
 		order.requestInventoryReservation(OCCURRED_AT);
 
 		assertThat(order.status()).isEqualTo(OrderStatus.AWAITING_INVENTORY_RESERVATION);
+		assertThat(order.statusChangedAt()).isEqualTo(OCCURRED_AT);
 		assertThat(order.pullDomainEvents())
 				.singleElement()
 				.isInstanceOfSatisfying(InventoryReservationRequired.class, event -> {
@@ -90,6 +93,7 @@ class OrderTest {
 		order.markItemsReserved(OCCURRED_AT);
 
 		assertThat(order.status()).isEqualTo(OrderStatus.AWAITING_PAYMENT_CONFIRMATION);
+		assertThat(order.statusChangedAt()).isEqualTo(OCCURRED_AT);
 		List<DomainEvent> events = order.pullDomainEvents();
 		assertThat(events).hasExactlyElementsOfTypes(ItemsReserved.class, PaymentConfirmationRequired.class);
 		assertThat(events.get(0))
@@ -131,6 +135,7 @@ class OrderTest {
 
 		assertThat(order.status()).isEqualTo(OrderStatus.CANCELLED);
 		assertThat(order.cancellationReason()).isEqualTo(CancellationReason.INVENTORY_SHORTAGE);
+		assertThat(order.statusChangedAt()).isEqualTo(CANCELLED_AT);
 		assertThat(order.cancelledAt()).isEqualTo(CANCELLED_AT);
 		assertThat(order.pullDomainEvents())
 				.singleElement()
@@ -173,6 +178,7 @@ class OrderTest {
 				.hasMessage("order must be awaiting inventory reservation");
 		assertThat(order.status()).isEqualTo(OrderStatus.CANCELLED);
 		assertThat(order.cancellationReason()).isEqualTo(CancellationReason.INVENTORY_SHORTAGE);
+		assertThat(order.statusChangedAt()).isEqualTo(CANCELLED_AT);
 		assertThat(order.cancelledAt()).isEqualTo(CANCELLED_AT);
 		assertThat(order.pullDomainEvents()).isEmpty();
 	}
@@ -184,6 +190,7 @@ class OrderTest {
 		order.confirmPayment(CONFIRMED_AT);
 
 		assertThat(order.status()).isEqualTo(OrderStatus.CONFIRMED);
+		assertThat(order.statusChangedAt()).isEqualTo(CONFIRMED_AT);
 		assertThat(order.confirmedAt()).isEqualTo(CONFIRMED_AT);
 		assertThat(order.pullDomainEvents())
 				.singleElement()
@@ -231,6 +238,7 @@ class OrderTest {
 
 		assertThat(order.status()).isEqualTo(OrderStatus.CANCELLED);
 		assertThat(order.cancellationReason()).isEqualTo(CancellationReason.PAYMENT_FAILED);
+		assertThat(order.statusChangedAt()).isEqualTo(CANCELLED_AT);
 		assertThat(order.cancelledAt()).isEqualTo(CANCELLED_AT);
 		assertThat(order.pullDomainEvents())
 				.singleElement()
@@ -356,6 +364,155 @@ class OrderTest {
 		))
 				.isInstanceOf(DomainException.class)
 				.hasMessage("createdAt is required");
+	}
+
+	@Test
+	void reconstructsOrderWithoutPublishingDomainEvents() {
+		OrderId orderId = OrderId.of("order-001");
+		CustomerId customerId = CustomerId.of("customer-001");
+		OrderLine orderLine = OrderLine.of(ProductId.of("product-001"), Quantity.of(1));
+
+		Order order = Order.reconstruct(
+				orderId,
+				customerId,
+				List.of(orderLine),
+				OrderStatus.CONFIRMED,
+				null,
+				CREATED_AT,
+				CONFIRMED_AT,
+				CONFIRMED_AT,
+				null
+		);
+
+		assertThat(order.orderId()).isEqualTo(orderId);
+		assertThat(order.customerId()).isEqualTo(customerId);
+		assertThat(order.orderLines()).containsExactly(orderLine);
+		assertThat(order.status()).isEqualTo(OrderStatus.CONFIRMED);
+		assertThat(order.cancellationReason()).isNull();
+		assertThat(order.createdAt()).isEqualTo(CREATED_AT);
+		assertThat(order.statusChangedAt()).isEqualTo(CONFIRMED_AT);
+		assertThat(order.confirmedAt()).isEqualTo(CONFIRMED_AT);
+		assertThat(order.cancelledAt()).isNull();
+		assertThat(order.pullDomainEvents()).isEmpty();
+	}
+
+	@Test
+	void reconstructRequiresStatus() {
+		assertThatThrownBy(() -> Order.reconstruct(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				null,
+				null,
+				CREATED_AT,
+				CREATED_AT,
+				null,
+				null
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("status is required");
+	}
+
+	@Test
+	void reconstructRequiresStatusChangedAt() {
+		assertThatThrownBy(() -> Order.reconstruct(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				OrderStatus.RECEIVED,
+				null,
+				CREATED_AT,
+				null,
+				null,
+				null
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("statusChangedAt is required");
+	}
+
+	@Test
+	void reconstructedCancelledOrderRequiresCancellationReason() {
+		assertThatThrownBy(() -> Order.reconstruct(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				OrderStatus.CANCELLED,
+				null,
+				CREATED_AT,
+				CANCELLED_AT,
+				null,
+				CANCELLED_AT
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("cancellationReason is required for cancelled order");
+	}
+
+	@Test
+	void reconstructedConfirmedOrderRequiresConfirmedAt() {
+		assertThatThrownBy(() -> Order.reconstruct(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				OrderStatus.CONFIRMED,
+				null,
+				CREATED_AT,
+				CONFIRMED_AT,
+				null,
+				null
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("confirmedAt is required for confirmed order");
+	}
+
+	@Test
+	void reconstructedOrderRequiresStatusChangedAtNotBeforeCreatedAt() {
+		assertThatThrownBy(() -> Order.reconstruct(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				OrderStatus.RECEIVED,
+				null,
+				CREATED_AT,
+				BEFORE_CREATED_AT,
+				null,
+				null
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("statusChangedAt must not be before createdAt");
+	}
+
+	@Test
+	void reconstructedConfirmedOrderRequiresStatusChangedAtEqualConfirmedAt() {
+		assertThatThrownBy(() -> Order.reconstruct(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				OrderStatus.CONFIRMED,
+				null,
+				CREATED_AT,
+				OCCURRED_AT,
+				CONFIRMED_AT,
+				null
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("statusChangedAt must equal confirmedAt for confirmed order");
+	}
+
+	@Test
+	void reconstructedCancelledOrderRequiresStatusChangedAtEqualCancelledAt() {
+		assertThatThrownBy(() -> Order.reconstruct(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				OrderStatus.CANCELLED,
+				CancellationReason.PAYMENT_FAILED,
+				CREATED_AT,
+				OCCURRED_AT,
+				null,
+				CANCELLED_AT
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("statusChangedAt must equal cancelledAt for cancelled order");
 	}
 
 	@Test

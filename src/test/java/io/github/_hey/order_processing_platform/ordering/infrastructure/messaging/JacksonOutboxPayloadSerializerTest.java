@@ -7,13 +7,12 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
 import io.github._hey.order_processing_platform.ordering.application.outbox.payload.InventoryReservationRequiredPayload;
 import io.github._hey.order_processing_platform.ordering.application.outbox.payload.OrderLinePayload;
 import io.github._hey.order_processing_platform.ordering.application.outbox.payload.OutboxPayload;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 class JacksonOutboxPayloadSerializerTest {
 
@@ -57,7 +56,7 @@ class JacksonOutboxPayloadSerializerTest {
 		assertThatThrownBy(() -> serializer.serialize(new UnserializablePayload()))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("failed to serialize outbox payload")
-				.hasCauseInstanceOf(JsonProcessingException.class);
+				.hasCauseInstanceOf(JacksonException.class);
 	}
 
 	private static class UnserializablePayload implements OutboxPayload {
