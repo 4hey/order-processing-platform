@@ -1351,6 +1351,7 @@ io.github._hey.order_processing_platform
       retry
       publisher
     infrastructure
+      config
       id
       persistence
       messaging

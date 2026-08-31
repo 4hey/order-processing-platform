@@ -1,12 +1,14 @@
 package io.github._hey.order_processing_platform.ordering.infrastructure.messaging;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
 import io.github._hey.order_processing_platform.ordering.application.outbox.payload.OutboxPayload;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxPayloadSerializer;
 
+@Component
 public class JacksonOutboxPayloadSerializer implements OutboxPayloadSerializer {
 
 	private final ObjectMapper objectMapper;
@@ -21,7 +23,7 @@ public class JacksonOutboxPayloadSerializer implements OutboxPayloadSerializer {
 		validatePayload(payload);
 		try {
 			return objectMapper.writeValueAsString(payload);
-		} catch (JsonProcessingException exception) {
+		} catch (JacksonException exception) {
 			throw new ApplicationException("failed to serialize outbox payload", exception);
 		}
 	}

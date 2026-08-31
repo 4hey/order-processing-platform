@@ -4,6 +4,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import io.github._hey.order_processing_platform.ordering.application.command.CreateOrderCommand;
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessage;
@@ -20,6 +23,7 @@ import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
 import io.github._hey.order_processing_platform.ordering.domain.model.ProductId;
 import io.github._hey.order_processing_platform.ordering.domain.model.Quantity;
 
+@Service
 public class CreateOrderService {
 
 	private final OrderIdGenerator orderIdGenerator;
@@ -48,6 +52,7 @@ public class CreateOrderService {
 		this.clock = clock;
 	}
 
+	@Transactional
 	public CreateOrderResult create(CreateOrderCommand command) {
 		validateCommand(command);
 
