@@ -1,0 +1,4 @@
+ordering:
+  outbox-publisher:
+    scheduling:
+      enabled: false

@@ -558,7 +558,7 @@ status
 occurredAt
 publishedAt
 createdAt
-retryCount
+publishFailureCount
 lastError
 ```
 
@@ -566,9 +566,9 @@ lastError
 
 RabbitMQ に publish 成功後、`PUBLISHED` に更新する。
 
-publish 失敗時は retry 対象として記録する。
+publish 失敗時は publish 失敗として記録する。
 
-retryCount が上限に達した場合、`FAILED` に更新し、Inspection View に `OUTBOX_PUBLISH_FAILED` として記録する。
+publishFailureCount が上限に達した場合、`FAILED` に更新し、Inspection View に `OUTBOX_PUBLISH_FAILED` として記録する。
 
 ### 7.1 OutboxMessage に変換する DomainEvent
 
@@ -604,14 +604,18 @@ ItemsReserved
 `OutboxPublisher` は、OutboxMessage を RabbitMQ に publish する infrastructure component である。
 
 初期実装では、Spring の `@Scheduled` による polling 型 publisher とする。
+`@Scheduled` は `OutboxPublisherScheduler` に付与し、`OutboxPublisher` は publish 処理自体に集中する。
 
 ```text
+OutboxPublisherScheduler
+  -> OutboxPublisher を定期実行
+
 OutboxPublisher
   -> PENDING の OutboxMessage を取得
   -> RabbitMQ に publish
   -> 成功したら PUBLISHED に更新
-  -> 失敗したら retryCount / lastError を更新
-  -> retryCount が上限に達したら FAILED に更新
+  -> 失敗したら publishFailureCount / lastError を更新
+  -> publishFailureCount が上限に達したら FAILED に更新
   -> OUTBOX_PUBLISH_FAILED として Inspection View に記録
 ```
 
@@ -920,9 +924,9 @@ RabbitMQ publish
 OutboxMessage を PUBLISHED に更新
 ```
 
-publish 失敗時は、OutboxMessage を retry 可能な状態として残す。
+publish 失敗時は、OutboxMessage に publish 失敗を記録し、`PENDING` のまま残す。
 
-retryCount が上限に達した場合は、以下を行う。
+publishFailureCount が上限に達した場合は、以下を行う。
 
 ```text
 OutboxMessage を FAILED に更新
@@ -1153,7 +1157,7 @@ Command 処理、OutboxPublisher、StuckOrderDetector などが検出した issu
 - outboxMessageId
 - messageId
 - consumerName
-- retryCount
+- publishFailureCount
 - lastError
 - detectedAt
 - suggestedAction
@@ -1187,7 +1191,7 @@ STUCK_ORDER
 
 ### 15.2 issue_type ごとの更新契機
 
-`OUTBOX_PUBLISH_FAILED` は、OutboxPublisher が OutboxMessage の publish retry 上限に達したときに記録する。
+`OUTBOX_PUBLISH_FAILED` は、OutboxPublisher が OutboxMessage の publish 失敗回数上限に達したときに記録する。
 
 ```text
 outbox_messages.status = FAILED

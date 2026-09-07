@@ -1,6 +1,11 @@
-package io.github._hey.order_processing_platform.ordering.infrastructure.persistence;
+	package io.github._hey.order_processing_platform.ordering.infrastructure.persistence;
 
-import org.springframework.data.jpa.repository.JpaRepository;
+	import java.util.List;
 
-interface SpringDataOutboxMessageJpaRepository extends JpaRepository<OutboxMessageEntity, String> {
-}
+	import org.springframework.data.domain.Pageable;
+	import org.springframework.data.jpa.repository.JpaRepository;
+
+	interface SpringDataOutboxMessageJpaRepository extends JpaRepository<OutboxMessageEntity, String> {
+
+		List<OutboxMessageEntity> findByStatusOrderByCreatedAtAsc(String status, Pageable pageable);
+	}

@@ -66,7 +66,7 @@ class OutboxMessageMapperTest {
 		assertThat(message.occurredAt()).isEqualTo(OCCURRED_AT);
 		assertThat(message.publishedAt()).isNull();
 		assertThat(message.createdAt()).isEqualTo(CREATED_AT);
-		assertThat(message.retryCount()).isZero();
+		assertThat(message.publishFailureCount()).isZero();
 		assertThat(message.lastError()).isNull();
 		assertThat(serializer.payloads).containsExactly(new InventoryReservationRequiredPayload(
 				message.id(),

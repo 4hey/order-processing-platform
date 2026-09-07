@@ -89,5 +89,15 @@ class CreateOrderTransactionIntegrationTest {
 		public void saveAll(List<OutboxMessage> messages) {
 			throw new ApplicationException("outbox save failed");
 		}
+
+		@Override
+		public List<OutboxMessage> findPendingMessages(int limit) {
+			return List.of();
+		}
+
+		@Override
+		public void save(OutboxMessage message) {
+			throw new ApplicationException("outbox save failed");
+		}
 	}
 }
