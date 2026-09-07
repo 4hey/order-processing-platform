@@ -84,7 +84,7 @@ class CreateOrderServiceTest {
 					assertThat(message.occurredAt()).isEqualTo(NOW);
 					assertThat(message.publishedAt()).isNull();
 					assertThat(message.createdAt()).isEqualTo(NOW);
-					assertThat(message.retryCount()).isZero();
+					assertThat(message.publishFailureCount()).isZero();
 					assertThat(message.lastError()).isNull();
 					assertThat(message.payload()).isEqualTo("serialized-InventoryReservationRequiredPayload");
 				});
@@ -400,8 +400,18 @@ class CreateOrderServiceTest {
 		private final List<OutboxMessage> savedMessages = new ArrayList<>();
 
 		@Override
-			public void saveAll(List<OutboxMessage> messages) {
-				savedMessages.addAll(messages);
-			}
+		public void saveAll(List<OutboxMessage> messages) {
+			savedMessages.addAll(messages);
+		}
+
+		@Override
+		public List<OutboxMessage> findPendingMessages(int limit) {
+			return List.of();
+		}
+
+		@Override
+		public void save(OutboxMessage message) {
+			savedMessages.add(message);
+		}
 		}
 	}
