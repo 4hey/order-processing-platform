@@ -4,3 +4,9 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+
+ordering:
+  outbox-publisher:
+    scheduling:
+      enabled: true
+    fixed-delay-ms: 1000

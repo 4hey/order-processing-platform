@@ -17,8 +17,44 @@ public class OutboxMessage {
 	private final Instant occurredAt;
 	private Instant publishedAt;
 	private final Instant createdAt;
-	private int retryCount;
+	private int publishFailureCount;
 	private String lastError;
+
+	private OutboxMessage(
+			String id,
+			String eventType,
+			String aggregateType,
+			String aggregateId,
+			String payload,
+			String exchange,
+			String routingKey,
+			Instant occurredAt,
+			Instant createdAt
+	) {
+		validateRequired(id, "id");
+		validateRequired(eventType, "eventType");
+		validateRequired(aggregateType, "aggregateType");
+		validateRequired(aggregateId, "aggregateId");
+		validateRequired(payload, "payload");
+		validateRequired(exchange, "exchange");
+		validateRequired(routingKey, "routingKey");
+		validateInstant(occurredAt, "occurredAt");
+		validateInstant(createdAt, "createdAt");
+
+		this.id = id;
+		this.eventType = eventType;
+		this.aggregateType = aggregateType;
+		this.aggregateId = aggregateId;
+		this.payload = payload;
+		this.exchange = exchange;
+		this.routingKey = routingKey;
+		this.status = OutboxMessageStatus.PENDING;
+		this.occurredAt = occurredAt;
+		this.publishedAt = null;
+		this.createdAt = createdAt;
+		this.publishFailureCount = 0;
+		this.lastError = null;
+	}
 
 	private OutboxMessage(
 			String id,
@@ -32,7 +68,7 @@ public class OutboxMessage {
 			Instant occurredAt,
 			Instant publishedAt,
 			Instant createdAt,
-			int retryCount,
+			int publishFailureCount,
 			String lastError
 	) {
 		validateRequired(id, "id");
@@ -45,7 +81,8 @@ public class OutboxMessage {
 		validateStatus(status);
 		validateInstant(occurredAt, "occurredAt");
 		validateInstant(createdAt, "createdAt");
-		validateRetryCount(retryCount);
+		validatePublishFailureCount(publishFailureCount);
+		validateMessageState(status, publishedAt, publishFailureCount, lastError);
 
 		this.id = id;
 		this.eventType = eventType;
@@ -58,7 +95,7 @@ public class OutboxMessage {
 		this.occurredAt = occurredAt;
 		this.publishedAt = publishedAt;
 		this.createdAt = createdAt;
-		this.retryCount = retryCount;
+		this.publishFailureCount = publishFailureCount;
 		this.lastError = lastError;
 	}
 
@@ -81,13 +118,71 @@ public class OutboxMessage {
 				payload,
 				exchange,
 				routingKey,
-				OutboxMessageStatus.PENDING,
 				occurredAt,
-				null,
-				createdAt,
-				0,
-				null
+				createdAt
 		);
+	}
+
+	public static OutboxMessage reconstruct(
+			String id,
+			String eventType,
+			String aggregateType,
+			String aggregateId,
+			String payload,
+			String exchange,
+			String routingKey,
+			OutboxMessageStatus status,
+			Instant occurredAt,
+			Instant publishedAt,
+			Instant createdAt,
+			int publishFailureCount,
+			String lastError
+	) {
+		return new OutboxMessage(
+				id,
+				eventType,
+				aggregateType,
+				aggregateId,
+				payload,
+				exchange,
+				routingKey,
+				status,
+				occurredAt,
+				publishedAt,
+				createdAt,
+				publishFailureCount,
+				lastError
+		);
+	}
+
+	public void markPublished(Instant publishedAt) {
+		validateInstant(publishedAt, "publishedAt");
+		requireStatus(OutboxMessageStatus.PENDING, "outbox message must be pending");
+
+		this.status = OutboxMessageStatus.PUBLISHED;
+		this.publishedAt = publishedAt;
+		this.lastError = null;
+	}
+
+	public void recordPublishFailure(String lastError) {
+		validateRequired(lastError, "lastError");
+		requireStatus(OutboxMessageStatus.PENDING, "outbox message must be pending");
+
+		this.publishFailureCount++;
+		this.lastError = lastError;
+	}
+
+	public void markFailed() {
+		requireStatus(OutboxMessageStatus.PENDING, "outbox message must be pending");
+
+		if (publishFailureCount < 1) {
+			throw new ApplicationException("outbox message must have publish failure before failed");
+		}
+		if (lastError == null || lastError.isBlank()) {
+			throw new ApplicationException("lastError is required for failed outbox message");
+		}
+
+		this.status = OutboxMessageStatus.FAILED;
 	}
 
 	public String id() {
@@ -134,8 +229,8 @@ public class OutboxMessage {
 		return createdAt;
 	}
 
-	public int retryCount() {
-		return retryCount;
+	public int publishFailureCount() {
+		return publishFailureCount;
 	}
 
 	public String lastError() {
@@ -160,9 +255,50 @@ public class OutboxMessage {
 		}
 	}
 
-	private static void validateRetryCount(int retryCount) {
-		if (retryCount < 0) {
-			throw new ApplicationException("retryCount must be greater than or equal to 0");
+	private static void validatePublishFailureCount(int publishFailureCount) {
+		if (publishFailureCount < 0) {
+			throw new ApplicationException("publishFailureCount must be greater than or equal to 0");
+		}
+	}
+
+	private static void validateMessageState(
+			OutboxMessageStatus status,
+			Instant publishedAt,
+			int publishFailureCount,
+			String lastError
+	) {
+		if (status == OutboxMessageStatus.PUBLISHED && publishedAt == null) {
+			throw new ApplicationException("publishedAt is required for published outbox message");
+		}
+
+		if (status != OutboxMessageStatus.PUBLISHED && publishedAt != null) {
+			throw new ApplicationException("publishedAt is allowed only for published outbox message");
+		}
+
+		if (status == OutboxMessageStatus.FAILED && (lastError == null || lastError.isBlank())) {
+			throw new ApplicationException("lastError is required for failed outbox message");
+		}
+
+		if (status == OutboxMessageStatus.PUBLISHED && lastError != null) {
+			throw new ApplicationException("lastError is not allowed for published outbox message");
+		}
+
+		if (lastError != null && lastError.isBlank()) {
+			throw new ApplicationException("lastError must not be blank");
+		}
+
+		if (publishFailureCount == 0 && lastError != null) {
+			throw new ApplicationException("lastError is allowed only after publish failure");
+		}
+
+		if (status == OutboxMessageStatus.PENDING && publishFailureCount > 0 && lastError == null) {
+			throw new ApplicationException("lastError is required after publish failure");
+		}
+	}
+
+	private void requireStatus(OutboxMessageStatus expectedStatus, String message) {
+		if (status != expectedStatus) {
+			throw new ApplicationException(message);
 		}
 	}
 }

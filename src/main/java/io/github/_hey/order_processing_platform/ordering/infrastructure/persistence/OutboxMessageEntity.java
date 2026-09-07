@@ -6,6 +6,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessage;
+import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessageStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -50,8 +51,8 @@ class OutboxMessageEntity {
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
-	@Column(name = "retry_count", nullable = false)
-	private int retryCount;
+	@Column(name = "publish_failure_count", nullable = false)
+	private int publishFailureCount;
 
 	@Column(name = "last_error")
 	private String lastError;
@@ -71,11 +72,36 @@ class OutboxMessageEntity {
 		this.occurredAt = message.occurredAt();
 		this.publishedAt = message.publishedAt();
 		this.createdAt = message.createdAt();
-		this.retryCount = message.retryCount();
+		this.publishFailureCount = message.publishFailureCount();
 		this.lastError = message.lastError();
 	}
 
 	static OutboxMessageEntity from(OutboxMessage message) {
 		return new OutboxMessageEntity(message);
+	}
+
+	void updateFrom(OutboxMessage message) {
+		this.status = message.status().name();
+		this.publishedAt = message.publishedAt();
+		this.publishFailureCount = message.publishFailureCount();
+		this.lastError = message.lastError();
+	}
+
+	OutboxMessage toMessage() {
+		return OutboxMessage.reconstruct(
+				id,
+				eventType,
+				aggregateType,
+				aggregateId,
+				payload,
+				exchange,
+				routingKey,
+				OutboxMessageStatus.valueOf(status),
+				occurredAt,
+				publishedAt,
+				createdAt,
+				publishFailureCount,
+				lastError
+		);
 	}
 }

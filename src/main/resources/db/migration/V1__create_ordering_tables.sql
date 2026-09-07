@@ -56,12 +56,12 @@ CREATE TABLE outbox_messages (
     occurred_at TIMESTAMP(6) WITH TIME ZONE NOT NULL,
     published_at TIMESTAMP(6) WITH TIME ZONE,
     created_at TIMESTAMP(6) WITH TIME ZONE NOT NULL,
-    retry_count INTEGER NOT NULL,
+    publish_failure_count INTEGER NOT NULL,
     last_error TEXT,
     CONSTRAINT chk_outbox_messages_status CHECK (
         status IN ('PENDING', 'PUBLISHED', 'FAILED')
     ),
-    CONSTRAINT chk_outbox_messages_retry_count CHECK (retry_count >= 0)
+    CONSTRAINT chk_outbox_messages_publish_failure_count CHECK (publish_failure_count >= 0)
 );
 
 CREATE INDEX idx_outbox_messages_status_created_at

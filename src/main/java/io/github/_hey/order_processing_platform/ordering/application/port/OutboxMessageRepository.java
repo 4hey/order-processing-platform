@@ -7,4 +7,8 @@ import io.github._hey.order_processing_platform.ordering.application.outbox.Outb
 public interface OutboxMessageRepository {
 
 	void saveAll(List<OutboxMessage> messages);
+
+	List<OutboxMessage> findPendingMessages(int limit);
+
+	void save(OutboxMessage message);
 }
