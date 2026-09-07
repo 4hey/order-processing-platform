@@ -228,7 +228,7 @@ OutboxPublisher は、commit 後に `PENDING` の OutboxMessage を取得し、R
 | `occurred_at` | timestamp | DomainEvent が発生した時刻 |
 | `created_at` | timestamp | OutboxMessage を作成した時刻 |
 | `published_at` | timestamp nullable | RabbitMQ publish 成功時刻 |
-| `retry_count` | integer | publish 失敗回数 |
+| `publish_failure_count` | integer | publish 失敗回数 |
 | `last_error` | text nullable | 最後の publish 失敗理由 |
 
 ### status
@@ -245,9 +245,9 @@ FAILED
 
 RabbitMQ への publish に成功した場合、`PUBLISHED` に更新する。
 
-publish に失敗した場合、`retry_count` と `last_error` を更新する。
+publish に失敗した場合、`publish_failure_count` と `last_error` を更新する。
 
-再試行上限に達した場合、`FAILED` に更新する。
+publish 失敗回数上限に達した場合、`FAILED` に更新する。
 
 `FAILED` になった OutboxMessage は、`order_inspection_views` に `OUTBOX_PUBLISH_FAILED` として記録する。
 
@@ -330,7 +330,7 @@ queue への振り分けは、`routing_key` と binding により行う。
 - `status` は not null
 - `occurred_at` は not null
 - `created_at` は not null
-- `retry_count` は 0 以上
+- `publish_failure_count` は 0 以上
 
 ### 主な index 候補
 
@@ -482,7 +482,7 @@ index(aggregate_id)
 | `outbox_message_id` | varchar nullable | 関連する OutboxMessage ID |
 | `message_id` | varchar nullable | 関連する受信 message ID |
 | `consumer_name` | varchar nullable | 関連する consumer 名 |
-| `retry_count` | integer nullable | 関連する retry count |
+| `publish_failure_count` | integer nullable | 関連する publish failure count |
 | `last_error` | text nullable | 最後のエラー内容 |
 | `detected_at` | timestamp | 検出日時 |
 | `suggested_action` | text nullable | 運用者向けの推奨対応 |
@@ -518,7 +518,7 @@ STUCK_ORDER
 
 | issue_type | 意味 | 初期実装での扱い |
 | --- | --- | --- |
-| `OUTBOX_PUBLISH_FAILED` | OutboxMessage の RabbitMQ publish が再試行上限に達し、`FAILED` になった | 実装対象 |
+| `OUTBOX_PUBLISH_FAILED` | OutboxMessage の RabbitMQ publish 失敗回数が上限に達し、`FAILED` になった | 実装対象 |
 | `CONFLICTING_MESSAGE` | message 形式は正しいが、現在の Order 状態と矛盾する外部結果を受信した | 実装対象 |
 | `INVALID_MESSAGE` | 必須項目不足、payload 不正、存在しない orderId など、処理できない message を受信した | 実装対象 |
 | `STUCK_ORDER` | 一定時間以上 `AWAITING_INVENTORY_RESERVATION` または `AWAITING_PAYMENT_CONFIRMATION` に留まり、次の result message が返ってきていない | 実装対象 |
@@ -526,7 +526,7 @@ STUCK_ORDER
 
 ### issue_type ごとの更新契機
 
-`OUTBOX_PUBLISH_FAILED` は、OutboxPublisher が OutboxMessage の publish retry 上限に達したときに記録する。
+`OUTBOX_PUBLISH_FAILED` は、OutboxPublisher が OutboxMessage の publish 失敗回数上限に達したときに記録する。
 
 ```text
 outbox_messages.status = FAILED
@@ -918,9 +918,9 @@ RabbitMQ publish
 OutboxMessage を PUBLISHED に更新
 ```
 
-publish に失敗した場合、`retry_count` と `last_error` を更新する。
+publish に失敗した場合、`publish_failure_count` と `last_error` を更新する。
 
-再試行上限に達した場合、以下を行う。
+publish 失敗回数上限に達した場合、以下を行う。
 
 ```text
 outbox_messages.status を FAILED に更新
