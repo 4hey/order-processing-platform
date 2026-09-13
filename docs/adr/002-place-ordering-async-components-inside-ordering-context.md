@@ -92,6 +92,7 @@ ordering.application.port
 ordering.application.port
   OrderIdGenerator
   OutboxMessageIdGenerator
+  OrderInspectionIdGenerator
 ```
 
 Outbox payload DTO は以下に配置する。
@@ -132,6 +133,7 @@ UUID を使った識別子生成の具体実装は、永続化 adapter ではな
 ordering.infrastructure.id
   UuidOrderIdGenerator
   UuidOutboxMessageIdGenerator
+  UuidOrderInspectionIdGenerator
 ```
 
 RabbitMQ publisher / listener adapter は、後続の実装段階で `ordering.infrastructure.messaging.rabbitmq` 配下に配置する。
@@ -139,8 +141,6 @@ RabbitMQ publisher / listener adapter は、後続の実装段階で `ordering.i
 persistence adapter は、後続の実装段階で `ordering.infrastructure.persistence` 配下に配置する。
 
 Spring DI annotation は、Spring container による wiring が必要になった段階で追加する。
-
-初期実装では、`@Service`、`@Component`、`@Repository`、`@Transactional` は付けない。
 
 ## Consequences
 
@@ -154,7 +154,7 @@ root-level `messaging` package を作らないことで、初期実装時点の 
 
 `JacksonOutboxPayloadSerializer` を infrastructure adapter に置くことで、payload serialization の具体技術を infrastructure 層に閉じ込められる。
 
-`OrderIdGenerator` や `OutboxMessageIdGenerator` を port として扱うことで、unit test では固定IDを返す ID generator を使い、本番用 adapter では UUID を使える。
+`OrderIdGenerator`、`OutboxMessageIdGenerator`、`OrderInspectionIdGenerator` を port として扱うことで、unit test では固定IDを返す ID generator を使い、本番用 adapter では UUID を使える。
 
 UUID を使った ID generator を `infrastructure.id` に置くことで、永続化 adapter と識別子生成 adapter を混ぜずに扱える。
 

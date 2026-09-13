@@ -29,6 +29,7 @@
 - Application Component の責務
 - Repository interface
 - OrderIdGenerator
+- OrderInspectionIdGenerator
 - OutboxMessage
 - OutboxPublisher
 - RabbitMQ Listener
@@ -429,7 +430,21 @@ public interface OrderIdGenerator {
 
 将来的に Snowflake 方式や外部ID発行サービスへ差し替え可能にする。
 
-### 6.3 OutboxMessageRepository
+### 6.3 OrderInspectionIdGenerator
+
+`OrderInspectionIdGenerator` は Inspection View ID を生成する。
+
+```java
+public interface OrderInspectionIdGenerator {
+    String generate();
+}
+```
+
+`OrderInspectionView` は ID の生成方法を知らない。
+
+初期実装では UUID を利用する。
+
+### 6.4 OutboxMessageRepository
 
 `OutboxMessageRepository` は、未配送または配送済みの OutboxMessage を保存・取得する。
 
@@ -443,7 +458,7 @@ public interface OutboxMessageRepository {
 
 OutboxMessage は、配送対象 DomainEvent を RabbitMQ に publish するための永続化モデルである。
 
-### 6.4 ProcessedMessageRepository
+### 6.5 ProcessedMessageRepository
 
 `ProcessedMessageRepository` は、受信済みメッセージの処理済み記録を管理する。
 
@@ -459,7 +474,7 @@ public interface ProcessedMessageRepository {
 `ProcessedMessage` は status を持つ処理キューではない。
 `processed_messages` にレコードが存在すること自体が、その consumer による処理済みを意味する。
 
-### 6.5 OrderInspectionRepository
+### 6.6 OrderInspectionRepository
 
 `OrderInspectionRepository` は、運用者向け Inspection View の保存と重複確認を担う。
 
@@ -468,7 +483,6 @@ public interface OrderInspectionRepository {
     void save(OrderInspectionView inspectionView);
 
     boolean existsUnresolvedIssue(
-        OrderId orderId,
         IssueType issueType,
         String issueKey
     );
@@ -496,7 +510,7 @@ STUCK_ORDER
 `OrderInspectionRepository` は `Order` 集約の Repository ではない。
 これは Query Model / Inspection View を保存するための Repository である。
 
-### 6.6 StuckOrderQueryRepository
+### 6.7 StuckOrderQueryRepository
 
 `StuckOrderQueryRepository` は、滞留検出用の検索を担う。
 
@@ -601,10 +615,11 @@ ItemsReserved
 
 ## 8. OutboxPublisher
 
-`OutboxPublisher` は、OutboxMessage を RabbitMQ に publish する infrastructure component である。
+`OutboxPublisher` は、PENDING の OutboxMessage を取得し、OutboxMessage 単位の配送処理を起動する application component である。
+RabbitMQ への実際の publish は、`OutboxMessagePublisher` port の infrastructure 実装が担当する。
 
 初期実装では、Spring の `@Scheduled` による polling 型 publisher とする。
-`@Scheduled` は `OutboxPublisherScheduler` に付与し、`OutboxPublisher` は publish 処理自体に集中する。
+`@Scheduled` は `OutboxPublisherScheduler` に付与し、`OutboxPublisher` は batch 取得と publish 処理の起動に集中する。
 
 ```text
 OutboxPublisherScheduler
@@ -612,6 +627,8 @@ OutboxPublisherScheduler
 
 OutboxPublisher
   -> PENDING の OutboxMessage を取得
+
+OutboxMessagePublishProcessor
   -> RabbitMQ に publish
   -> 成功したら PUBLISHED に更新
   -> 失敗したら publishFailureCount / lastError を更新
@@ -1338,6 +1355,7 @@ Inventory release simulator は、`OrderCancelled.cancellationReason == PAYMENT_
 
 ```text
 io.github._hey.order_processing_platform
+  OrderProcessingPlatformApplication
   ordering
     domain
       model
@@ -1350,15 +1368,17 @@ io.github._hey.order_processing_platform
       outbox
         payload
       inbox
-      exception
       handler
       retry
-      publisher
+      inspection
+      exception
     infrastructure
       config
       id
       persistence
       messaging
+        rabbitmq
+      scheduling
 
   inventory
     application
@@ -1377,15 +1397,6 @@ io.github._hey.order_processing_platform
     infrastructure
       messaging
       simulator
-
-  operations
-    inspection
-      application
-        StuckOrderDetector
-      infrastructure
-        scheduler
-          StuckOrderDetectionJob
-        persistence
 ```
 
 `ordering`, `inventory`, `payment`, `notification` は、業務上の境界を表す module である。
@@ -1394,27 +1405,33 @@ io.github._hey.order_processing_platform
 
 境界間連携は RabbitMQ message を介して行う。
 
-`ordering.application.outbox` は、Ordering Context で発生した配送対象 DomainEvent を OutboxMessage に変換する application model / mapper を扱う。
+`ordering.application.outbox` は、OutboxMessage、配送対象 DomainEvent から OutboxMessage への mapper、Outbox 配送の application component を扱う。
 
-`ordering.application.port.OutboxMessageRepository` は、Ordering Context の application service が OutboxMessage を保存するための port である。
+`ordering.application.port` は、Repository、ID generator、message broker、payload serializer など、application 層から外部実装へ依存するための port を扱う。
 
-`ordering.application.messaging.publisher.OutboxPublisher` は、保存済み OutboxMessage を RabbitMQ に配送する application component として扱う。
-これは特定の業務 module に属する業務ロジックではなく、OutboxMessage を RabbitMQ に配送する messaging component である。
+`ordering.application.outbox.OutboxPublisher` は、保存済み OutboxMessage の取得と配送処理の起動を担当する application component として扱う。
 
-`ordering.application.messaging.inbox` は、受信 message の処理済み記録を扱う。
+`ordering.application.outbox.OutboxMessagePublishProcessor` は、OutboxMessage 単位の publish、publish failure count 更新、FAILED 化、Inspection View 記録判断を担当する application component として扱う。
+
+`ordering.application.port.OutboxMessagePublisher` は、OutboxMessage を外部 message broker に publish するための port である。
+
+`ordering.infrastructure.messaging.rabbitmq.RabbitMqOutboxMessagePublisher` は、`OutboxMessagePublisher` port の RabbitMQ 実装である。
+
+`ordering.infrastructure.scheduling.OutboxPublisherScheduler` は、OutboxPublisher の定期実行起動だけを担当する。
+
+`ordering.application.inbox` は、受信 message の処理済み記録を扱う。
+
+`ordering.application.handler` は、RabbitMQ listener から受け取った message を Ordering Context の application service に橋渡しする handler を扱う。
 
 `ordering.application.retry` は、Ordering Context の result handling で発生する楽観ロック競合の再試行制御を扱う。
 
-`operations.inspection` は、運用者向け Query Model / Inspection View を扱う module とする。
+`ordering.application.inspection` は、運用者向け Query Model / Inspection View の application model を扱う package である。
 
-`operations.inspection` は Bounded Context ではない。
-これは非同期注文処理の失敗、矛盾、滞留を確認するための運用支援 module である。
-
-`operations.inspection` は `Order` 集約の状態を変更しない。
+`ordering.application.inspection` は `Order` 集約の状態を変更しない。
 Inspection View の更新は、OutboxPublisher、外部結果処理 Application Service、StuckOrderDetectionJob などから発生する運用上の issue を記録するために行う。
 
-`StuckOrderDetectionJob` は定期実行の起動だけを担当する。
-滞留判定や Inspection View の更新判断は `StuckOrderDetector` に委譲する。
+`ordering.infrastructure.scheduling.StuckOrderDetectionJob` は定期実行の起動だけを担当する。
+滞留判定や Inspection View の更新判断は `ordering.application.inspection.StuckOrderDetector` に委譲する。
 
 将来的には ArchUnit により、以下の依存方向を検査する。
 
@@ -1426,8 +1443,6 @@ ordering package must not depend on notification package
 inventory package must not update ordering persistence directly
 payment package must not update ordering persistence directly
 notification package must not update ordering persistence directly
-
-operations.inspection must not modify ordering command model
 ```
 
 ## 19. 初期実装順序
