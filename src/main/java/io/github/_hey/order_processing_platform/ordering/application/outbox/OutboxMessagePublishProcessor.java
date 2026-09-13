@@ -8,6 +8,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
+import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
+import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
+import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
+import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessagePublisher;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 
@@ -15,22 +19,30 @@ import io.github._hey.order_processing_platform.ordering.application.port.Outbox
 public class OutboxMessagePublishProcessor {
 
 	private final OutboxMessageRepository outboxMessageRepository;
+	private final OrderInspectionRepository orderInspectionRepository;
+	private final OrderInspectionIdGenerator orderInspectionIdGenerator;
 	private final OutboxMessagePublisher outboxMessagePublisher;
 	private final Clock clock;
 	private final int maxPublishFailureCount;
 
 	public OutboxMessagePublishProcessor(
 			OutboxMessageRepository outboxMessageRepository,
+			OrderInspectionRepository orderInspectionRepository,
+			OrderInspectionIdGenerator orderInspectionIdGenerator,
 			OutboxMessagePublisher outboxMessagePublisher,
 			Clock clock,
 			@Value("${ordering.outbox-publisher.max-publish-failure-count:3}") int maxPublishFailureCount
 	) {
 		validateOutboxMessageRepository(outboxMessageRepository);
+		validateOrderInspectionRepository(orderInspectionRepository);
+		validateOrderInspectionIdGenerator(orderInspectionIdGenerator);
 		validateOutboxMessagePublisher(outboxMessagePublisher);
 		validateClock(clock);
 		validateMaxPublishFailureCount(maxPublishFailureCount);
 
 		this.outboxMessageRepository = outboxMessageRepository;
+		this.orderInspectionRepository = orderInspectionRepository;
+		this.orderInspectionIdGenerator = orderInspectionIdGenerator;
 		this.outboxMessagePublisher = outboxMessagePublisher;
 		this.clock = clock;
 		this.maxPublishFailureCount = maxPublishFailureCount;
@@ -38,16 +50,34 @@ public class OutboxMessagePublishProcessor {
 
 	@Transactional
 	public void publishOne(OutboxMessage message) {
+		validateOutboxMessage(message);
+
 		try {
 			outboxMessagePublisher.publish(message);
-			message.markPublished(Instant.now(clock));
 		} catch (RuntimeException exception) {
 			message.recordPublishFailure(errorMessage(exception));
 			if (message.publishFailureCount() >= maxPublishFailureCount) {
 				message.markFailed();
 			}
+			outboxMessageRepository.save(message);
+			if (message.status() == OutboxMessageStatus.FAILED) {
+				saveOutboxPublishFailedInspectionView(message);
+			}
+			return;
 		}
+
+		message.markPublished(Instant.now(clock));
 		outboxMessageRepository.save(message);
+	}
+
+	private void saveOutboxPublishFailedInspectionView(OutboxMessage message) {
+		if (!orderInspectionRepository.existsUnresolvedIssue(IssueType.OUTBOX_PUBLISH_FAILED, message.id())) {
+			orderInspectionRepository.save(OrderInspectionView.outboxPublishFailed(
+					orderInspectionIdGenerator.generate(),
+					message,
+					Instant.now(clock)
+			));
+		}
 	}
 
 	private static String errorMessage(RuntimeException exception) {
@@ -61,6 +91,18 @@ public class OutboxMessagePublishProcessor {
 	private static void validateOutboxMessageRepository(OutboxMessageRepository outboxMessageRepository) {
 		if (outboxMessageRepository == null) {
 			throw new ApplicationException("outboxMessageRepository is required");
+		}
+	}
+
+	private static void validateOrderInspectionRepository(OrderInspectionRepository orderInspectionRepository) {
+		if (orderInspectionRepository == null) {
+			throw new ApplicationException("orderInspectionRepository is required");
+		}
+	}
+
+	private static void validateOrderInspectionIdGenerator(OrderInspectionIdGenerator orderInspectionIdGenerator) {
+		if (orderInspectionIdGenerator == null) {
+			throw new ApplicationException("orderInspectionIdGenerator is required");
 		}
 	}
 
@@ -79,6 +121,15 @@ public class OutboxMessagePublishProcessor {
 	private static void validateMaxPublishFailureCount(int maxPublishFailureCount) {
 		if (maxPublishFailureCount < 0) {
 			throw new ApplicationException("maxPublishFailureCount must be greater than or equal to 0");
+		}
+	}
+
+	private static void validateOutboxMessage(OutboxMessage message) {
+		if (message == null) {
+			throw new ApplicationException("outboxMessage is required");
+		}
+		if (message.status() != OutboxMessageStatus.PENDING) {
+			throw new ApplicationException("outboxMessage must be pending");
 		}
 	}
 }
