@@ -42,6 +42,7 @@ RabbitMQ への publish は database transaction によって rollback できな
       - 1件の outbox message を処理する
       - RabbitMQ に publish する
       - publish 結果に応じて outbox message state を更新する
+      - publish failure count が上限に達した場合は OUTBOX_PUBLISH_FAILED の Inspection View を記録する
       - 1 message ごとの transaction 境界を持つ
 
 実質的な transaction model は以下とする。
@@ -55,6 +56,7 @@ RabbitMQ publish 失敗は `OutboxMessagePublishProcessor` 内で処理する。
       -> last_error を更新する
       -> publish_failure_count が maxPublishFailureCount に到達したら FAILED にする
       -> outbox message state を保存する
+      -> FAILED になった場合は OUTBOX_PUBLISH_FAILED の Inspection View を記録する
       -> commit する
 
 Database save / flush / commit failure は publish failure として扱わない。
@@ -104,7 +106,10 @@ Duplicate delivery は、後続実装で consumer 側の冪等性により扱う
       message processing failure として伝播する
       対象 message は PENDING のまま残り得る
 
-Metrics、alerting、Inspection View 連携は、初期 OutboxPublisher 実装の対象外とする。
+Inspection View 連携は、publish failure count が上限に到達した場合の `OUTBOX_PUBLISH_FAILED` 記録を対象とする。
+同じ unresolved issue がすでに存在する場合、Inspection View は重複保存しない。
+
+Metrics、alerting は、初期 OutboxPublisher 実装の対象外とする。
 
 ## Alternatives considered
 

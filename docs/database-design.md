@@ -211,7 +211,8 @@ Application Service は RabbitMQ に直接 publish しない。
 
 Application Service は、Order の保存と OutboxMessage の保存を同一トランザクションで行う。
 
-OutboxPublisher は、commit 後に `PENDING` の OutboxMessage を取得し、RabbitMQ に publish する。
+OutboxPublisher は、commit 後に `PENDING` の OutboxMessage を取得し、OutboxMessage 単位の配送処理を起動する。
+RabbitMQ への publish と publish 結果に応じた状態更新は、OutboxMessagePublishProcessor が message 単位で行う。
 
 ### 主なカラム
 
@@ -526,7 +527,7 @@ STUCK_ORDER
 
 ### issue_type ごとの更新契機
 
-`OUTBOX_PUBLISH_FAILED` は、OutboxPublisher が OutboxMessage の publish 失敗回数上限に達したときに記録する。
+`OUTBOX_PUBLISH_FAILED` は、OutboxMessagePublishProcessor が OutboxMessage の publish 失敗回数上限到達を検出し、OutboxMessage を `FAILED` にしたときに記録する。
 
 ```text
 outbox_messages.status = FAILED
@@ -635,6 +636,7 @@ FOLLOW_UP_PROCESS_FAILED
 - `resolved` は not null
 - `resolved_at` は、`resolved == true` の場合に設定する
 - `resolved == false` の場合、`resolved_at` は null とする
+- `publish_failure_count` は null または 0 以上
 
 `order_id` と `order_status` は原則として設定する。
 
@@ -910,12 +912,14 @@ Invalid message 受信
 
 ### 10.5 Outbox publish
 
-OutboxPublisher は、注文作成や外部結果反映とは別トランザクションで動作する。
+OutboxPublisher / OutboxMessagePublishProcessor は、注文作成や外部結果反映とは別トランザクションで動作する。
+OutboxPublisher は `PENDING` OutboxMessage の取得と配送処理の起動を担当し、OutboxMessagePublishProcessor が message 単位の transaction boundary になる。
 
 ```text
 PENDING OutboxMessage 取得
-RabbitMQ publish
-OutboxMessage を PUBLISHED に更新
+OutboxMessagePublishProcessor に渡す
+  RabbitMQ publish
+  OutboxMessage を PUBLISHED に更新
 ```
 
 publish に失敗した場合、`publish_failure_count` と `last_error` を更新する。

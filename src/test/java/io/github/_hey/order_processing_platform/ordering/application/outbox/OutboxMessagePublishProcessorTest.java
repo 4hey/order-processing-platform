@@ -12,6 +12,10 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
+import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
+import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
+import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
+import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessagePublisher;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 
@@ -25,8 +29,9 @@ class OutboxMessagePublishProcessorTest {
 	@Test
 	void publishesMessageAndMarksItAsPublished() {
 		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
 		CapturingOutboxMessagePublisher publisher = new CapturingOutboxMessagePublisher();
-		OutboxMessagePublishProcessor processor = new OutboxMessagePublishProcessor(repository, publisher, FIXED_CLOCK, 3);
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
 		OutboxMessage message = outboxMessage();
 
 		processor.publishOne(message);
@@ -42,13 +47,15 @@ class OutboxMessagePublishProcessorTest {
 					assertThat(savedMessage.publishFailureCount()).isZero();
 					assertThat(savedMessage.lastError()).isNull();
 				});
+		assertThat(inspectionRepository.savedViews).isEmpty();
 	}
 
 	@Test
 	void recordsPublishFailureAndKeepsMessagePendingBeforeMaxPublishFailureCount() {
 		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
 		FailingOutboxMessagePublisher publisher = new FailingOutboxMessagePublisher();
-		OutboxMessagePublishProcessor processor = new OutboxMessagePublishProcessor(repository, publisher, FIXED_CLOCK, 3);
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
 		OutboxMessage message = outboxMessage();
 
 		processor.publishOne(message);
@@ -61,13 +68,15 @@ class OutboxMessagePublishProcessorTest {
 					assertThat(savedMessage.publishFailureCount()).isEqualTo(1);
 					assertThat(savedMessage.lastError()).isEqualTo("rabbitmq unavailable");
 				});
+		assertThat(inspectionRepository.savedViews).isEmpty();
 	}
 
 	@Test
 	void recordsPublishFailureAsFailedWhenMaxPublishFailureCountReached() {
 		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
 		FailingOutboxMessagePublisher publisher = new FailingOutboxMessagePublisher();
-		OutboxMessagePublishProcessor processor = new OutboxMessagePublishProcessor(repository, publisher, FIXED_CLOCK, 3);
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
 		OutboxMessage message = outboxMessageWithPublishFailureCount(2);
 
 		processor.publishOne(message);
@@ -80,13 +89,58 @@ class OutboxMessagePublishProcessorTest {
 					assertThat(savedMessage.publishFailureCount()).isEqualTo(3);
 					assertThat(savedMessage.lastError()).isEqualTo("rabbitmq unavailable");
 				});
+		assertThat(inspectionRepository.savedViews)
+				.singleElement()
+				.satisfies(inspectionView -> {
+					assertThat(inspectionView.issueType()).isEqualTo(IssueType.OUTBOX_PUBLISH_FAILED);
+					assertThat(inspectionView.issueKey()).isEqualTo("message-001");
+					assertThat(inspectionView.orderId()).isEqualTo("order-001");
+					assertThat(inspectionView.orderStatus()).isNull();
+					assertThat(inspectionView.eventType()).isEqualTo("InventoryReservationRequired");
+					assertThat(inspectionView.outboxMessageId()).isEqualTo("message-001");
+					assertThat(inspectionView.messageId()).isNull();
+					assertThat(inspectionView.consumerName()).isNull();
+					assertThat(inspectionView.publishFailureCount()).isEqualTo(3);
+					assertThat(inspectionView.lastError()).isEqualTo("rabbitmq unavailable");
+					assertThat(inspectionView.detectedAt()).isEqualTo(PUBLISHED_AT);
+					assertThat(inspectionView.resolved()).isFalse();
+					assertThat(inspectionView.resolvedAt()).isNull();
+				});
+	}
+
+	@Test
+	void doesNotRecordDuplicateInspectionViewWhenUnresolvedOutboxPublishFailedIssueAlreadyExists() {
+		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
+		FailingOutboxMessagePublisher publisher = new FailingOutboxMessagePublisher();
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
+		OutboxMessage message = outboxMessageWithPublishFailureCount(2);
+		inspectionRepository.savedViews.add(OrderInspectionView.outboxPublishFailed(
+				"inspection-existing",
+				outboxMessageWithPublishFailureCount(3),
+				PUBLISHED_AT
+		));
+
+		processor.publishOne(message);
+
+		assertThat(repository.savedMessages)
+				.singleElement()
+				.satisfies(savedMessage -> {
+					assertThat(savedMessage.status()).isEqualTo(OutboxMessageStatus.FAILED);
+					assertThat(savedMessage.publishFailureCount()).isEqualTo(3);
+				});
+		assertThat(inspectionRepository.savedViews)
+				.singleElement()
+				.extracting(OrderInspectionView::id)
+				.isEqualTo("inspection-existing");
 	}
 
 	@Test
 	void recordsPublishFailureAsFailedWhenMaxPublishFailureCountIsZero() {
 		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
 		FailingOutboxMessagePublisher publisher = new FailingOutboxMessagePublisher();
-		OutboxMessagePublishProcessor processor = new OutboxMessagePublishProcessor(repository, publisher, FIXED_CLOCK, 0);
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 0);
 		OutboxMessage message = outboxMessage();
 
 		processor.publishOne(message);
@@ -99,13 +153,18 @@ class OutboxMessagePublishProcessorTest {
 					assertThat(savedMessage.publishFailureCount()).isEqualTo(1);
 					assertThat(savedMessage.lastError()).isEqualTo("rabbitmq unavailable");
 				});
+		assertThat(inspectionRepository.savedViews)
+				.singleElement()
+				.extracting(OrderInspectionView::issueType)
+				.isEqualTo(IssueType.OUTBOX_PUBLISH_FAILED);
 	}
 
 	@Test
 	void propagatesRepositorySaveFailureAfterPublishSuccess() {
 		FailingSaveOutboxMessageRepository repository = new FailingSaveOutboxMessageRepository();
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
 		CapturingOutboxMessagePublisher publisher = new CapturingOutboxMessagePublisher();
-		OutboxMessagePublishProcessor processor = new OutboxMessagePublishProcessor(repository, publisher, FIXED_CLOCK, 3);
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
 		OutboxMessage message = outboxMessage();
 
 		assertThatThrownBy(() -> processor.publishOne(message))
@@ -118,9 +177,41 @@ class OutboxMessagePublishProcessorTest {
 	}
 
 	@Test
+	void rejectsNullOutboxMessage() {
+		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
+		CapturingOutboxMessagePublisher publisher = new CapturingOutboxMessagePublisher();
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
+
+		assertThatThrownBy(() -> processor.publishOne(null))
+				.isInstanceOf(ApplicationException.class)
+				.hasMessage("outboxMessage is required");
+
+		assertThat(publisher.publishedMessages).isEmpty();
+		assertThat(repository.savedMessages).isEmpty();
+	}
+
+	@Test
+	void rejectsOutboxMessageThatIsNotPending() {
+		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
+		CapturingOutboxMessagePublisher publisher = new CapturingOutboxMessagePublisher();
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
+
+		assertThatThrownBy(() -> processor.publishOne(publishedOutboxMessage()))
+				.isInstanceOf(ApplicationException.class)
+				.hasMessage("outboxMessage must be pending");
+
+		assertThat(publisher.publishedMessages).isEmpty();
+		assertThat(repository.savedMessages).isEmpty();
+	}
+
+	@Test
 	void rejectsNullRepository() {
 		assertThatThrownBy(() -> new OutboxMessagePublishProcessor(
 				null,
+				new FakeOrderInspectionRepository(),
+				fixedOrderInspectionIdGenerator(),
 				new CapturingOutboxMessagePublisher(),
 				FIXED_CLOCK,
 				3
@@ -130,9 +221,39 @@ class OutboxMessagePublishProcessorTest {
 	}
 
 	@Test
+	void rejectsNullOrderInspectionRepository() {
+		assertThatThrownBy(() -> new OutboxMessagePublishProcessor(
+				new FakeOutboxMessageRepository(),
+				null,
+				fixedOrderInspectionIdGenerator(),
+				new CapturingOutboxMessagePublisher(),
+				FIXED_CLOCK,
+				3
+		))
+				.isInstanceOf(ApplicationException.class)
+				.hasMessage("orderInspectionRepository is required");
+	}
+
+	@Test
+	void rejectsNullOrderInspectionIdGenerator() {
+		assertThatThrownBy(() -> new OutboxMessagePublishProcessor(
+				new FakeOutboxMessageRepository(),
+				new FakeOrderInspectionRepository(),
+				null,
+				new CapturingOutboxMessagePublisher(),
+				FIXED_CLOCK,
+				3
+		))
+				.isInstanceOf(ApplicationException.class)
+				.hasMessage("orderInspectionIdGenerator is required");
+	}
+
+	@Test
 	void rejectsNullPublisher() {
 		assertThatThrownBy(() -> new OutboxMessagePublishProcessor(
 				new FakeOutboxMessageRepository(),
+				new FakeOrderInspectionRepository(),
+				fixedOrderInspectionIdGenerator(),
 				null,
 				FIXED_CLOCK,
 				3
@@ -145,6 +266,8 @@ class OutboxMessagePublishProcessorTest {
 	void rejectsNullClock() {
 		assertThatThrownBy(() -> new OutboxMessagePublishProcessor(
 				new FakeOutboxMessageRepository(),
+				new FakeOrderInspectionRepository(),
+				fixedOrderInspectionIdGenerator(),
 				new CapturingOutboxMessagePublisher(),
 				null,
 				3
@@ -157,12 +280,34 @@ class OutboxMessagePublishProcessorTest {
 	void rejectsInvalidMaxPublishFailureCount() {
 		assertThatThrownBy(() -> new OutboxMessagePublishProcessor(
 				new FakeOutboxMessageRepository(),
+				new FakeOrderInspectionRepository(),
+				fixedOrderInspectionIdGenerator(),
 				new CapturingOutboxMessagePublisher(),
 				FIXED_CLOCK,
 				-1
 		))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("maxPublishFailureCount must be greater than or equal to 0");
+	}
+
+	private static OutboxMessagePublishProcessor processor(
+			OutboxMessageRepository outboxMessageRepository,
+			OrderInspectionRepository orderInspectionRepository,
+			OutboxMessagePublisher outboxMessagePublisher,
+			int maxPublishFailureCount
+	) {
+		return new OutboxMessagePublishProcessor(
+				outboxMessageRepository,
+				orderInspectionRepository,
+				fixedOrderInspectionIdGenerator(),
+				outboxMessagePublisher,
+				FIXED_CLOCK,
+				maxPublishFailureCount
+		);
+	}
+
+	private static OrderInspectionIdGenerator fixedOrderInspectionIdGenerator() {
+		return () -> "inspection-001";
 	}
 
 	private static OutboxMessage outboxMessage() {
@@ -184,6 +329,24 @@ class OutboxMessagePublishProcessorTest {
 				CREATED_AT,
 				publishFailureCount,
 				publishFailureCount == 0 ? null : "previous error"
+		);
+	}
+
+	private static OutboxMessage publishedOutboxMessage() {
+		return OutboxMessage.reconstruct(
+				"message-001",
+				"InventoryReservationRequired",
+				"Order",
+				"order-001",
+				"{\"orderId\":\"order-001\"}",
+				"ordering.events",
+				"inventory.reservation.required",
+				OutboxMessageStatus.PUBLISHED,
+				OCCURRED_AT,
+				PUBLISHED_AT,
+				CREATED_AT,
+				0,
+				null
 		);
 	}
 
@@ -225,6 +388,24 @@ class OutboxMessagePublishProcessorTest {
 		}
 	}
 
+	private static class FakeOrderInspectionRepository implements OrderInspectionRepository {
+
+		private final List<OrderInspectionView> savedViews = new ArrayList<>();
+
+		@Override
+		public void save(OrderInspectionView inspectionView) {
+			savedViews.add(inspectionView);
+		}
+
+		@Override
+		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+			return savedViews.stream()
+					.anyMatch(inspectionView -> inspectionView.issueType() == issueType
+							&& inspectionView.issueKey().equals(issueKey)
+							&& !inspectionView.resolved());
+		}
+	}
+
 	private static class CapturingOutboxMessagePublisher implements OutboxMessagePublisher {
 
 		private final List<OutboxMessage> publishedMessages = new ArrayList<>();
@@ -239,7 +420,7 @@ class OutboxMessagePublishProcessorTest {
 
 		@Override
 		public void publish(OutboxMessage message) {
-			throw new ApplicationException("rabbitmq unavailable");
+			throw new RuntimeException("rabbitmq unavailable");
 		}
 	}
 }

@@ -9,9 +9,13 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Scheduled;
 
+import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
+import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessage;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessagePublishProcessor;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxPublisher;
+import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
+import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 
 class OutboxPublisherSchedulerTest {
@@ -75,12 +79,39 @@ class OutboxPublisherSchedulerTest {
 	private static class NoopOutboxMessagePublishProcessor extends OutboxMessagePublishProcessor {
 
 		private NoopOutboxMessagePublishProcessor() {
-			super(new NoopOutboxMessageRepository(), message -> {
-			}, java.time.Clock.systemUTC(), 1);
+			super(
+					new NoopOutboxMessageRepository(),
+					new NoopOrderInspectionRepository(),
+					new NoopOrderInspectionIdGenerator(),
+					message -> {
+					},
+					java.time.Clock.systemUTC(),
+					1
+			);
 		}
 
 		@Override
 		public void publishOne(OutboxMessage message) {
+		}
+	}
+
+	private static class NoopOrderInspectionRepository implements OrderInspectionRepository {
+
+		@Override
+		public void save(OrderInspectionView inspectionView) {
+		}
+
+		@Override
+		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+			return false;
+		}
+	}
+
+	private static class NoopOrderInspectionIdGenerator implements OrderInspectionIdGenerator {
+
+		@Override
+		public String generate() {
+			return "inspection-001";
 		}
 	}
 }
