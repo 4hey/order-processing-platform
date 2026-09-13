@@ -13,6 +13,10 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
+import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
+import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
+import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
+import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessagePublisher;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 
@@ -140,7 +144,14 @@ class OutboxPublisherTest {
 		}
 
 		private CapturingOutboxMessagePublishProcessor(Set<String> failedMessageIds) {
-			super(new NoopOutboxMessageRepository(), new NoopOutboxMessagePublisher(), Clock.systemUTC(), 1);
+			super(
+					new NoopOutboxMessageRepository(),
+					new NoopOrderInspectionRepository(),
+					new NoopOrderInspectionIdGenerator(),
+					new NoopOutboxMessagePublisher(),
+					Clock.systemUTC(),
+					1
+			);
 			this.failedMessageIds = new HashSet<>(failedMessageIds);
 		}
 
@@ -173,6 +184,26 @@ class OutboxPublisherTest {
 
 		@Override
 		public void publish(OutboxMessage message) {
+		}
+	}
+
+	private static class NoopOrderInspectionRepository implements OrderInspectionRepository {
+
+		@Override
+		public void save(OrderInspectionView inspectionView) {
+		}
+
+		@Override
+		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+			return false;
+		}
+	}
+
+	private static class NoopOrderInspectionIdGenerator implements OrderInspectionIdGenerator {
+
+		@Override
+		public String generate() {
+			return "inspection-001";
 		}
 	}
 }
