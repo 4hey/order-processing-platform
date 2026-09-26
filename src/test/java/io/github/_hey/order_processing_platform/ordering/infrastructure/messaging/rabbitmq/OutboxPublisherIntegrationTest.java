@@ -94,17 +94,7 @@ class OutboxPublisherIntegrationTest {
 	@BeforeEach
 	void setUp() {
 		jdbcTemplate.update("DELETE FROM outbox_messages");
-
-		rabbitAdmin.deleteQueue(QUEUE_NAME);
-		rabbitAdmin.deleteExchange(EXCHANGE_NAME);
-		TopicExchange exchange = new TopicExchange(EXCHANGE_NAME, false, true);
-		Queue queue = new Queue(QUEUE_NAME, false, false, true);
-		Binding binding = BindingBuilder.bind(queue)
-				.to(exchange)
-				.with(ROUTING_KEY);
-		rabbitAdmin.declareExchange(exchange);
-		rabbitAdmin.declareQueue(queue);
-		rabbitAdmin.declareBinding(binding);
+		rabbitAdmin.purgeQueue(QUEUE_NAME, true);
 	}
 
 	@Test
@@ -190,6 +180,26 @@ class OutboxPublisherIntegrationTest {
 		@Bean
 		RabbitAdmin rabbitAdmin(ConnectionFactory connectionFactory) {
 			return new RabbitAdmin(connectionFactory);
+		}
+
+		@Bean
+		Queue inventoryReservationRequiredQueue() {
+			return new Queue(QUEUE_NAME, false, false, true);
+		}
+
+		@Bean
+		TopicExchange orderingEventsExchange() {
+			return new TopicExchange(EXCHANGE_NAME, false, true);
+		}
+
+		@Bean
+		Binding inventoryReservationRequiredBinding(
+				Queue inventoryReservationRequiredQueue,
+				TopicExchange orderingEventsExchange
+		) {
+			return BindingBuilder.bind(inventoryReservationRequiredQueue)
+					.to(orderingEventsExchange)
+					.with(ROUTING_KEY);
 		}
 	}
 }
