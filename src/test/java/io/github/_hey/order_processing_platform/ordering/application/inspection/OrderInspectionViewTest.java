@@ -78,6 +78,65 @@ class OrderInspectionViewTest {
 				.hasMessage("id is required");
 	}
 
+	@Test
+	void createsConflictingMessageInspectionView() {
+		OrderInspectionView inspectionView = OrderInspectionView.conflictingMessage(
+				"inspection-001",
+				"order-001",
+				"CANCELLED",
+				"InventoryReservationSucceeded",
+				"inventory-result-001",
+				"ordering.inventory-reservation-result-handler",
+				"order must be awaiting inventory reservation",
+				DETECTED_AT
+		);
+
+		assertThat(inspectionView.id()).isEqualTo("inspection-001");
+		assertThat(inspectionView.orderId()).isEqualTo("order-001");
+		assertThat(inspectionView.orderStatus()).isEqualTo("CANCELLED");
+		assertThat(inspectionView.issueType()).isEqualTo(IssueType.CONFLICTING_MESSAGE);
+		assertThat(inspectionView.issueKey())
+				.isEqualTo("inventory-result-001:ordering.inventory-reservation-result-handler");
+		assertThat(inspectionView.issueReason()).isEqualTo("order must be awaiting inventory reservation");
+		assertThat(inspectionView.eventType()).isEqualTo("InventoryReservationSucceeded");
+		assertThat(inspectionView.messageId()).isEqualTo("inventory-result-001");
+		assertThat(inspectionView.consumerName()).isEqualTo("ordering.inventory-reservation-result-handler");
+		assertThat(inspectionView.detectedAt()).isEqualTo(DETECTED_AT);
+		assertThat(inspectionView.suggestedAction()).isEqualTo("Check the received message and current order status");
+		assertThat(inspectionView.resolved()).isFalse();
+		assertThat(inspectionView.resolvedAt()).isNull();
+	}
+
+	@Test
+	void createsInvalidMessageInspectionView() {
+		OrderInspectionView inspectionView = OrderInspectionView.invalidMessage(
+				"inspection-001",
+				null,
+				null,
+				"InventoryReservationFailed",
+				"inventory-result-001",
+				"ordering.inventory-reservation-result-handler",
+				"orderId is required",
+				DETECTED_AT
+		);
+
+		assertThat(inspectionView.id()).isEqualTo("inspection-001");
+		assertThat(inspectionView.orderId()).isNull();
+		assertThat(inspectionView.orderStatus()).isNull();
+		assertThat(inspectionView.issueType()).isEqualTo(IssueType.INVALID_MESSAGE);
+		assertThat(inspectionView.issueKey())
+				.isEqualTo("inventory-result-001:ordering.inventory-reservation-result-handler");
+		assertThat(inspectionView.issueReason()).isEqualTo("orderId is required");
+		assertThat(inspectionView.eventType()).isEqualTo("InventoryReservationFailed");
+		assertThat(inspectionView.messageId()).isEqualTo("inventory-result-001");
+		assertThat(inspectionView.consumerName()).isEqualTo("ordering.inventory-reservation-result-handler");
+		assertThat(inspectionView.detectedAt()).isEqualTo(DETECTED_AT);
+		assertThat(inspectionView.suggestedAction())
+				.isEqualTo("Check payload, message type, required fields, and orderId");
+		assertThat(inspectionView.resolved()).isFalse();
+		assertThat(inspectionView.resolvedAt()).isNull();
+	}
+
 	private static OutboxMessage failedOutboxMessage() {
 		return failedOutboxMessageWithAggregateType("Order");
 	}

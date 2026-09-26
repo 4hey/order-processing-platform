@@ -12,6 +12,10 @@ public class OrderInspectionView {
 			"outbox message publish failed after reaching max failure count";
 	private static final String OUTBOX_PUBLISH_FAILED_SUGGESTED_ACTION =
 			"Check RabbitMQ availability and OutboxPublisher logs";
+	private static final String CONFLICTING_MESSAGE_SUGGESTED_ACTION =
+			"Check the received message and current order status";
+	private static final String INVALID_MESSAGE_SUGGESTED_ACTION =
+			"Check payload, message type, required fields, and orderId";
 
 	private final String id;
 	private final String orderId;
@@ -74,7 +78,6 @@ public class OrderInspectionView {
 	}
 
 	public static OrderInspectionView outboxPublishFailed(String id, OutboxMessage outboxMessage, Instant detectedAt) {
-		validateRequired(id, "id");
 		validateOutboxMessage(outboxMessage);
 		return new OrderInspectionView(
 				id,
@@ -91,6 +94,74 @@ public class OrderInspectionView {
 				outboxMessage.lastError(),
 				detectedAt,
 				OUTBOX_PUBLISH_FAILED_SUGGESTED_ACTION,
+				false,
+				null
+		);
+	}
+
+	public static OrderInspectionView conflictingMessage(
+			String id,
+			String orderId,
+			String orderStatus,
+			String eventType,
+			String messageId,
+			String consumerName,
+			String issueReason,
+			Instant detectedAt
+	) {
+		validateRequired(orderId, "orderId");
+		validateRequired(orderStatus, "orderStatus");
+		validateRequired(eventType, "eventType");
+		validateRequired(messageId, "messageId");
+		validateRequired(consumerName, "consumerName");
+		return new OrderInspectionView(
+				id,
+				orderId,
+				orderStatus,
+				IssueType.CONFLICTING_MESSAGE,
+				messageIssueKey(messageId, consumerName),
+				issueReason,
+				eventType,
+				null,
+				messageId,
+				consumerName,
+				null,
+				null,
+				detectedAt,
+				CONFLICTING_MESSAGE_SUGGESTED_ACTION,
+				false,
+				null
+		);
+	}
+
+	public static OrderInspectionView invalidMessage(
+			String id,
+			String orderId,
+			String orderStatus,
+			String eventType,
+			String messageId,
+			String consumerName,
+			String issueReason,
+			Instant detectedAt
+	) {
+		validateRequired(eventType, "eventType");
+		validateRequired(messageId, "messageId");
+		validateRequired(consumerName, "consumerName");
+		return new OrderInspectionView(
+				id,
+				orderId,
+				orderStatus,
+				IssueType.INVALID_MESSAGE,
+				messageIssueKey(messageId, consumerName),
+				issueReason,
+				eventType,
+				null,
+				messageId,
+				consumerName,
+				null,
+				null,
+				detectedAt,
+				INVALID_MESSAGE_SUGGESTED_ACTION,
 				false,
 				null
 		);
@@ -173,6 +244,10 @@ public class OrderInspectionView {
 		if (value == null || value.isBlank()) {
 			throw new ApplicationException(name + " is required");
 		}
+	}
+
+	private static String messageIssueKey(String messageId, String consumerName) {
+		return messageId + ":" + consumerName;
 	}
 
 	private static void validateIssueType(IssueType issueType) {

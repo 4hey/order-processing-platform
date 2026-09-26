@@ -4,9 +4,18 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+  rabbitmq:
+    listener:
+      simple:
+        default-requeue-rejected: false
 
 ordering:
   outbox-publisher:
     scheduling:
       enabled: true
     fixed-delay-ms: 1000
+  rabbitmq:
+    inventory-reservation-result:
+      listener:
+        enabled: true
+      queue: ordering.inventory-reservation-results.queue

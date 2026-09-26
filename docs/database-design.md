@@ -400,7 +400,7 @@ ORDER BY created_at;
 | `message_id` | varchar | 受信 message の一意識別子 |
 | `consumer_name` | varchar | message を処理する consumer 名 |
 | `message_type` | varchar | message の種類 |
-| `aggregate_id` | varchar | 対象集約ID |
+| `aggregate_id` | varchar nullable | 対象集約ID。対象注文を特定できない invalid message では null |
 | `processed_at` | timestamp | 処理完了時刻 |
 
 ### consumer_name
@@ -438,7 +438,6 @@ WHERE message_id = :message_id
 
 - `(message_id, consumer_name)` は primary key または unique key
 - `message_type` は not null
-- `aggregate_id` は not null
 - `processed_at` は not null
 
 ### 主な index 候補

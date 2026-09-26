@@ -338,12 +338,13 @@ Result Handler は業務状態遷移を判断しない。
 
 `OptimisticLockRetryExecutor` は、楽観ロック競合が発生した場合に、最大試行回数の範囲で Application Service を再実行する。
 
-初期実装では、最大試行回数を固定値とする。
+最大試行回数は application property で設定する。
+未指定時の default は `3` とする。
 
 例:
 
 ```text
-maxAttempts = 3
+ordering.optimistic-lock-retry.max-attempts = 3
 ```
 
 処理イメージは以下である。
@@ -464,7 +465,7 @@ OutboxMessage は、配送対象 DomainEvent を RabbitMQ に publish するた�
 
 ```java
 public interface ProcessedMessageRepository {
-    boolean exists(MessageId messageId, String consumerName);
+    boolean exists(String messageId, String consumerName);
     void save(ProcessedMessage processedMessage);
 }
 ```
@@ -756,6 +757,28 @@ message payload の形式不正など、Application Service に渡す前に検�
 
 ただし、Listener が業務判断を持つのではなく、invalid message として記録するための情報に変換するだけに留める。
 
+Inventory reservation result message では、RabbitMQ の routing key により結果種別を判定する。
+
+```text
+inventory.reservation.succeeded
+inventory.reservation.failed
+```
+
+payload の基本項目は以下である。
+
+```json
+{
+  "messageId": "inventory-result-001",
+  "orderId": "order-001",
+  "occurredAt": "2026-01-01T10:00:00Z"
+}
+```
+
+`InventoryReservationFailed` では `failureReason` を必須とする。
+`failureReason` が欠落または blank の場合は `INVALID_MESSAGE` として記録する。
+`messageId` を取得できる invalid message は `INVALID_MESSAGE` として記録し、同じ message の再処理を避けるため `ProcessedMessage` も保存する。
+`messageId` 自体を取得できない message は、永続的な issue key を構成できないため、初期実装では記録せず破棄する。
+
 ## 11. Inbox pattern / ProcessedMessage
 
 本プロジェクトでは、受信側の冪等性を確保するために、Inbox pattern の考え方に基づく処理済み記録を利用する。
@@ -773,6 +796,9 @@ messageType
 aggregateId
 processedAt
 ```
+
+`aggregateId` は対象集約IDを表す。
+対象注文を特定できない invalid message では `null` とする。
 
 同一の `(messageId, consumerName)` がすでに存在する場合、その message は重複配送として扱う。
 

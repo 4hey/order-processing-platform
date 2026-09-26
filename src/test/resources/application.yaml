@@ -2,3 +2,7 @@ ordering:
   outbox-publisher:
     scheduling:
       enabled: false
+  rabbitmq:
+    inventory-reservation-result:
+      listener:
+        enabled: false
