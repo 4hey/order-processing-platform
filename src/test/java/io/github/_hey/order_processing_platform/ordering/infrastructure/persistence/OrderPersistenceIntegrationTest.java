@@ -1,6 +1,7 @@
 package io.github._hey.order_processing_platform.ordering.infrastructure.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
@@ -12,10 +13,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -57,6 +62,9 @@ class OrderPersistenceIntegrationTest {
 
 	@Autowired
 	private EntityManager entityManager;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
 
 	@DynamicPropertySource
 	static void registerDataSourceProperties(DynamicPropertyRegistry registry) {
@@ -196,8 +204,47 @@ class OrderPersistenceIntegrationTest {
 		)).isEqualTo(1);
 	}
 
+	@Test
+	void detectsOptimisticLockConflictWhenSavingStaleOrder() {
+		CreateOrderResult result = createOrderService.create(createOrderCommand(
+				"customer-001",
+				List.of(new CreateOrderCommand.OrderLineCommand("product-001", 2))
+		));
+		TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+		TransactionTemplate concurrentTransaction = new TransactionTemplate(transactionManager);
+		concurrentTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+			Order staleOrder = orderRepository.findById(OrderId.of(result.orderId())).orElseThrow();
+			concurrentTransaction.executeWithoutResult(concurrentStatus -> {
+				Order concurrentOrder = orderRepository.findById(OrderId.of(result.orderId())).orElseThrow();
+				concurrentOrder.cancelDueToInventoryShortage(ITEMS_RESERVED_AT);
+				orderRepository.save(concurrentOrder);
+			});
+
+			staleOrder.markItemsReserved(ITEMS_RESERVED_AT);
+			orderRepository.save(staleOrder);
+		}))
+				.isInstanceOf(OptimisticLockingFailureException.class);
+
+		assertThat(orderStatus(result.orderId())).isEqualTo(OrderStatus.CANCELLED.name());
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT version FROM orders WHERE order_id = ?",
+				Long.class,
+				result.orderId()
+		)).isEqualTo(1);
+	}
+
 	private int count(String tableName) {
 		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + tableName, Integer.class);
+	}
+
+	private String orderStatus(String orderId) {
+		return jdbcTemplate.queryForObject(
+				"SELECT status FROM orders WHERE order_id = ?",
+				String.class,
+				orderId
+		);
 	}
 
 	private static CreateOrderCommand createOrderCommand(
