@@ -129,7 +129,7 @@ class InventoryReservationResultListenerIntegrationTest {
 		sendInventoryResult(
 				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
 				"""
-						{"messageId":"inventory-result-002","orderId":"order-002","failureReason":"SHORTAGE","occurredAt":"2026-07-27T10:01:00Z"}\
+						{"messageId":"inventory-result-002","orderId":"order-002","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
 		);
 
@@ -214,31 +214,6 @@ class InventoryReservationResultListenerIntegrationTest {
 				String.class,
 				"inventory-result-003"
 		)).isNull();
-	}
-
-	@Test
-	void recordsInvalidMessageWhenFailedPayloadDoesNotHaveFailureReason() {
-		sendInventoryResult(
-				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
-				"""
-						{"messageId":"inventory-result-004","orderId":"order-004","occurredAt":"2026-07-27T10:01:00Z"}\
-						"""
-		);
-		sendInventoryResult(
-				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
-				"""
-						{"messageId":"inventory-result-005","orderId":"order-005","failureReason":" ","occurredAt":"2026-07-27T10:01:00Z"}\
-						"""
-		);
-
-		waitUntil(() -> count("processed_messages") == 2);
-
-		assertThat(count("orders")).isZero();
-		assertThat(count("outbox_messages")).isZero();
-		assertThat(issueType("inventory-result-004")).isEqualTo(IssueType.INVALID_MESSAGE.name());
-		assertThat(issueReason("inventory-result-004")).isEqualTo("failureReason is required");
-		assertThat(issueType("inventory-result-005")).isEqualTo(IssueType.INVALID_MESSAGE.name());
-		assertThat(issueReason("inventory-result-005")).isEqualTo("failureReason is required");
 	}
 
 	private void sendInventoryResult(String routingKey, String payload) {

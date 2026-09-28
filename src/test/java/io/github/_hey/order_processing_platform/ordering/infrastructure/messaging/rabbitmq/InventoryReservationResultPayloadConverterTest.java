@@ -52,7 +52,25 @@ class InventoryReservationResultPayloadConverterTest {
 		assertThat(command).isInstanceOfSatisfying(InventoryReservationFailed.class, failed -> {
 			assertThat(failed.messageId()).isEqualTo("message-001");
 			assertThat(failed.orderId()).isEqualTo("order-001");
-			assertThat(failed.failureReason()).isEqualTo("SHORTAGE");
+			assertThat(failed.occurredAt().toString()).isEqualTo(OCCURRED_AT);
+			assertThat(failed.messageType()).isEqualTo("InventoryReservationFailed");
+		});
+	}
+
+	@Test
+	void convertsFailedPayloadWithoutFailureReasonUsingRoutingKey() {
+		InventoryReservationResultPayloadConverter converter = converter();
+
+		InventoryReservationResultCommand command = converter.convert(message(
+				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
+				"""
+						{"messageId":"message-001","orderId":"order-001","occurredAt":"2026-07-27T10:00:00Z"}\
+						"""
+		));
+
+		assertThat(command).isInstanceOfSatisfying(InventoryReservationFailed.class, failed -> {
+			assertThat(failed.messageId()).isEqualTo("message-001");
+			assertThat(failed.orderId()).isEqualTo("order-001");
 			assertThat(failed.occurredAt().toString()).isEqualTo(OCCURRED_AT);
 			assertThat(failed.messageType()).isEqualTo("InventoryReservationFailed");
 		});
@@ -92,24 +110,6 @@ class InventoryReservationResultPayloadConverterTest {
 			assertThat(invalid.orderId()).isNull();
 			assertThat(invalid.messageType()).isEqualTo("InventoryReservationSucceeded");
 			assertThat(invalid.issueReason()).isEqualTo("orderId is required");
-		});
-	}
-
-	@Test
-	void returnsInvalidCommandForMissingFailureReasonOnFailedResult() {
-		InventoryReservationResultPayloadConverter converter = converter();
-
-		InventoryReservationResultCommand command = converter.convert(message(
-				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
-				"""
-						{"messageId":"message-001","orderId":"order-001","occurredAt":"2026-07-27T10:00:00Z"}\
-						"""
-		));
-
-		assertThat(command).isInstanceOfSatisfying(InvalidInventoryReservationResult.class, invalid -> {
-			assertThat(invalid.orderId()).isEqualTo("order-001");
-			assertThat(invalid.messageType()).isEqualTo("InventoryReservationFailed");
-			assertThat(invalid.issueReason()).isEqualTo("failureReason is required");
 		});
 	}
 

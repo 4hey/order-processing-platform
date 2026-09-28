@@ -51,9 +51,6 @@ public class InventoryReservationResultPayloadConverter {
 		if (isBlank(orderId)) {
 			return invalid(messageId, null, messageType, "orderId is required");
 		}
-		if (InventoryReservationFailed.MESSAGE_TYPE.equals(messageType) && isBlank(payload.failureReason())) {
-			return invalid(messageId, orderId, messageType, "failureReason is required");
-		}
 		if (isBlank(payload.occurredAt())) {
 			return invalid(messageId, orderId, messageType, "occurredAt is required");
 		}
@@ -66,7 +63,7 @@ public class InventoryReservationResultPayloadConverter {
 		if (InventoryReservationSucceeded.MESSAGE_TYPE.equals(messageType)) {
 			return new InventoryReservationSucceeded(messageId, orderId, occurredAt);
 		}
-		return new InventoryReservationFailed(messageId, orderId, payload.failureReason(), occurredAt);
+		return new InventoryReservationFailed(messageId, orderId, occurredAt);
 	}
 
 	private InventoryReservationResultPayload readPayload(String payloadText) {
