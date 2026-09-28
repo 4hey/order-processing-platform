@@ -7,7 +7,6 @@ import io.github._hey.order_processing_platform.ordering.application.exception.A
 public record InventoryReservationFailed(
 		String messageId,
 		String orderId,
-		String failureReason,
 		Instant occurredAt
 ) implements InventoryReservationResultCommand {
 
@@ -16,7 +15,6 @@ public record InventoryReservationFailed(
 	public InventoryReservationFailed {
 		validateRequired(messageId, "messageId");
 		validateRequired(orderId, "orderId");
-		validateRequired(failureReason, "failureReason");
 		validateOccurredAt(occurredAt);
 	}
 

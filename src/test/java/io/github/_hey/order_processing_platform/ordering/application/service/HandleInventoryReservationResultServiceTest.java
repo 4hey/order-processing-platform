@@ -100,7 +100,7 @@ class HandleInventoryReservationResultServiceTest {
 				inspectionRepository
 		);
 
-		service.handle(new InventoryReservationFailed("message-001", ORDER_ID.value(), "SHORTAGE", OCCURRED_AT));
+		service.handle(new InventoryReservationFailed("message-001", ORDER_ID.value(), OCCURRED_AT));
 
 		assertThat(orderRepository.savedOrders)
 				.singleElement()

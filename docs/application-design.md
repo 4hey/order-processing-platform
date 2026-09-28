@@ -774,8 +774,34 @@ payload の基本項目は以下である。
 }
 ```
 
-`InventoryReservationFailed` では `failureReason` を必須とする。
-`failureReason` が欠落または blank の場合は `INVALID_MESSAGE` として記録する。
+`InventoryReservationFailed` では、Ordering Context は商品確保失敗の詳細理由を利用しない。
+商品確保失敗という事実を `INVENTORY_SHORTAGE` として注文取消に反映するため、result payload に `failureReason` が含まれていても application command には持ち込まない。
+そのため、`failureReason` が欠落または blank であっても `INVALID_MESSAGE` とはしない。
+
+`messageId` を取得できる invalid message は `INVALID_MESSAGE` として記録し、同じ message の再処理を避けるため `ProcessedMessage` も保存する。
+`messageId` 自体を取得できない message は、永続的な issue key を構成できないため、初期実装では記録せず破棄する。
+
+Payment confirmation result message でも、RabbitMQ の routing key により結果種別を判定する。
+
+```text
+payment.confirmation.succeeded
+payment.confirmation.failed
+```
+
+payload の基本項目は以下である。
+
+```json
+{
+  "messageId": "payment-result-001",
+  "orderId": "order-001",
+  "occurredAt": "2026-01-01T10:00:00Z"
+}
+```
+
+`PaymentConfirmationFailed` では、Ordering Context は支払い失敗の詳細理由を利用しない。
+支払い確認失敗という事実を `PAYMENT_FAILED` として注文取消に反映するため、result payload に `failureReason` が含まれていても application command には持ち込まない。
+そのため、`failureReason` が欠落または blank であっても `INVALID_MESSAGE` とはしない。
+
 `messageId` を取得できる invalid message は `INVALID_MESSAGE` として記録し、同じ message の再処理を避けるため `ProcessedMessage` も保存する。
 `messageId` 自体を取得できない message は、永続的な issue key を構成できないため、初期実装では記録せず破棄する。
 

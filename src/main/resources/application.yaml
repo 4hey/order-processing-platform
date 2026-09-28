@@ -19,3 +19,7 @@ ordering:
       listener:
         enabled: true
       queue: ordering.inventory-reservation-results.queue
+    payment-confirmation-result:
+      listener:
+        enabled: true
+      queue: ordering.payment-confirmation-results.queue

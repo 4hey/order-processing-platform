@@ -18,41 +18,32 @@ class InventoryReservationFailedTest {
 		InventoryReservationFailed command = new InventoryReservationFailed(
 				"message-001",
 				"order-001",
-				"SHORTAGE",
 				OCCURRED_AT
 		);
 
 		assertThat(command.messageId()).isEqualTo("message-001");
 		assertThat(command.orderId()).isEqualTo("order-001");
-		assertThat(command.failureReason()).isEqualTo("SHORTAGE");
 		assertThat(command.occurredAt()).isEqualTo(OCCURRED_AT);
 		assertThat(command.messageType()).isEqualTo("InventoryReservationFailed");
 	}
 
 	@Test
 	void rejectsNullMessageId() {
-		assertThatThrownBy(() -> new InventoryReservationFailed(null, "order-001", "SHORTAGE", OCCURRED_AT))
+		assertThatThrownBy(() -> new InventoryReservationFailed(null, "order-001", OCCURRED_AT))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("messageId is required");
 	}
 
 	@Test
 	void rejectsNullOrderId() {
-		assertThatThrownBy(() -> new InventoryReservationFailed("message-001", null, "SHORTAGE", OCCURRED_AT))
+		assertThatThrownBy(() -> new InventoryReservationFailed("message-001", null, OCCURRED_AT))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("orderId is required");
 	}
 
 	@Test
-	void rejectsNullFailureReason() {
-		assertThatThrownBy(() -> new InventoryReservationFailed("message-001", "order-001", null, OCCURRED_AT))
-				.isInstanceOf(ApplicationException.class)
-				.hasMessage("failureReason is required");
-	}
-
-	@Test
 	void rejectsNullOccurredAt() {
-		assertThatThrownBy(() -> new InventoryReservationFailed("message-001", "order-001", "SHORTAGE", null))
+		assertThatThrownBy(() -> new InventoryReservationFailed("message-001", "order-001", null))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("occurredAt is required");
 	}
