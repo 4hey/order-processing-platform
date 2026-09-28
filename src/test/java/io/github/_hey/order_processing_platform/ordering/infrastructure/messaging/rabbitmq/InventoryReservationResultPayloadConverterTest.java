@@ -156,6 +156,18 @@ class InventoryReservationResultPayloadConverterTest {
 	}
 
 	@Test
+	void throwsConversionExceptionWhenPayloadIsNullLiteral() {
+		InventoryReservationResultPayloadConverter converter = converter();
+
+		assertThatThrownBy(() -> converter.convert(message(
+				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				"null"
+		)))
+				.isInstanceOf(InventoryReservationResultPayloadConversionException.class)
+				.hasMessage("inventory reservation result payload is required");
+	}
+
+	@Test
 	void rejectsNullObjectMapper() {
 		assertThatThrownBy(() -> new InventoryReservationResultPayloadConverter(null))
 				.isInstanceOf(NullPointerException.class)

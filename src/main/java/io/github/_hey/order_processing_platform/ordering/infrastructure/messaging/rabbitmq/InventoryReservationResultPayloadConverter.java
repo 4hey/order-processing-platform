@@ -71,7 +71,16 @@ public class InventoryReservationResultPayloadConverter {
 
 	private InventoryReservationResultPayload readPayload(String payloadText) {
 		try {
-			return objectMapper.readValue(payloadText, InventoryReservationResultPayload.class);
+			InventoryReservationResultPayload payload = objectMapper.readValue(
+					payloadText,
+					InventoryReservationResultPayload.class
+			);
+			if (payload == null) {
+				throw new InventoryReservationResultPayloadConversionException(
+						"inventory reservation result payload is required"
+				);
+			}
+			return payload;
 		} catch (JacksonException exception) {
 			throw new InventoryReservationResultPayloadConversionException(
 					"failed to parse inventory reservation result payload",
