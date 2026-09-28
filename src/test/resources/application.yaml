@@ -6,3 +6,6 @@ ordering:
     inventory-reservation-result:
       listener:
         enabled: false
+    payment-confirmation-result:
+      listener:
+        enabled: false
