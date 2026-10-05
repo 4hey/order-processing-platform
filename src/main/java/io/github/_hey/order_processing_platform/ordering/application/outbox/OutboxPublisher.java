@@ -3,13 +3,9 @@ package io.github._hey.order_processing_platform.ordering.application.outbox;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 
-@Component
 public class OutboxPublisher {
 
 	private final OutboxMessageRepository outboxMessageRepository;
@@ -19,7 +15,7 @@ public class OutboxPublisher {
 	public OutboxPublisher(
 			OutboxMessageRepository outboxMessageRepository,
 			OutboxMessagePublishProcessor processor,
-			@Value("${ordering.outbox-publisher.batch-size:100}") int batchSize
+			int batchSize
 	) {
 		validateOutboxMessageRepository(outboxMessageRepository);
 		validateProcessor(processor);

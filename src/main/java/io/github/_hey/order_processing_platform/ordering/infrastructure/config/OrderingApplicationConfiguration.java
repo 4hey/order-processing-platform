@@ -7,12 +7,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessagePublishProcessor;
+import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxPublisher;
 import io.github._hey.order_processing_platform.ordering.application.inspection.StuckOrderDetectionProcessor;
 import io.github._hey.order_processing_platform.ordering.application.inspection.StuckOrderDetector;
 import io.github._hey.order_processing_platform.ordering.application.inspection.StuckOrderResolutionProcessor;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderRepository;
+import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessagePublisher;
+import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 import io.github._hey.order_processing_platform.ordering.application.retry.OptimisticLockRetryExecutor;
 
 @Configuration
@@ -23,6 +27,34 @@ public class OrderingApplicationConfiguration {
 			@Value("${ordering.optimistic-lock-retry.max-attempts:3}") int maxAttempts
 	) {
 		return new OptimisticLockRetryExecutor(maxAttempts);
+	}
+
+	@Bean
+	public OutboxMessagePublishProcessor outboxMessagePublishProcessor(
+			OutboxMessageRepository outboxMessageRepository,
+			OrderInspectionRepository orderInspectionRepository,
+			OrderInspectionIdGenerator orderInspectionIdGenerator,
+			OutboxMessagePublisher outboxMessagePublisher,
+			Clock clock,
+			@Value("${ordering.outbox-publisher.max-publish-failure-count:3}") int maxPublishFailureCount
+	) {
+		return new OutboxMessagePublishProcessor(
+				outboxMessageRepository,
+				orderInspectionRepository,
+				orderInspectionIdGenerator,
+				outboxMessagePublisher,
+				clock,
+				maxPublishFailureCount
+		);
+	}
+
+	@Bean
+	public OutboxPublisher outboxPublisher(
+			OutboxMessageRepository outboxMessageRepository,
+			OutboxMessagePublishProcessor processor,
+			@Value("${ordering.outbox-publisher.batch-size:100}") int batchSize
+	) {
+		return new OutboxPublisher(outboxMessageRepository, processor, batchSize);
 	}
 
 	@Bean

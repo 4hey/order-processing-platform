@@ -3,8 +3,6 @@ package io.github._hey.order_processing_platform.ordering.application.outbox;
 import java.time.Clock;
 import java.time.Instant;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
@@ -15,7 +13,6 @@ import io.github._hey.order_processing_platform.ordering.application.port.OrderI
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessagePublisher;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 
-@Component
 public class OutboxMessagePublishProcessor {
 
 	private final OutboxMessageRepository outboxMessageRepository;
@@ -31,7 +28,7 @@ public class OutboxMessagePublishProcessor {
 			OrderInspectionIdGenerator orderInspectionIdGenerator,
 			OutboxMessagePublisher outboxMessagePublisher,
 			Clock clock,
-			@Value("${ordering.outbox-publisher.max-publish-failure-count:3}") int maxPublishFailureCount
+			int maxPublishFailureCount
 	) {
 		validateOutboxMessageRepository(outboxMessageRepository);
 		validateOrderInspectionRepository(orderInspectionRepository);
