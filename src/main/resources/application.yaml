@@ -14,6 +14,13 @@ ordering:
     scheduling:
       enabled: true
     fixed-delay-ms: 1000
+  stuck-order-detector:
+    scheduling:
+      enabled: true
+    fixed-delay-ms: 60000
+    detection-batch-size: 100
+    resolution-batch-size: 100
+    threshold: PT30M
   rabbitmq:
     inventory-reservation-result:
       listener:

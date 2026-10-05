@@ -2,6 +2,7 @@ package io.github._hey.order_processing_platform.ordering.infrastructure.persist
 
 import java.time.Instant;
 
+import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -85,5 +86,31 @@ class OrderInspectionViewEntity {
 
 	static OrderInspectionViewEntity from(OrderInspectionView inspectionView) {
 		return new OrderInspectionViewEntity(inspectionView);
+	}
+
+	void updateFrom(OrderInspectionView inspectionView) {
+		this.resolved = inspectionView.resolved();
+		this.resolvedAt = inspectionView.resolvedAt();
+	}
+
+	OrderInspectionView toInspectionView() {
+		return OrderInspectionView.reconstruct(
+				id,
+				orderId,
+				orderStatus,
+				IssueType.valueOf(issueType),
+				issueKey,
+				issueReason,
+				eventType,
+				outboxMessageId,
+				messageId,
+				consumerName,
+				publishFailureCount,
+				lastError,
+				detectedAt,
+				suggestedAction,
+				resolved,
+				resolvedAt
+		);
 	}
 }
