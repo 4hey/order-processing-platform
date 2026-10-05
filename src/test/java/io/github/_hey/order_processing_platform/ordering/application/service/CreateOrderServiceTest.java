@@ -377,6 +377,11 @@ class CreateOrderServiceTest {
 		}
 
 		@Override
+		public List<Order> findStuckOrderCandidates(java.util.Collection<OrderStatus> statuses, Instant cutoff, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(Order order) {
 			savedOrders.add(order);
 		}
@@ -387,6 +392,11 @@ class CreateOrderServiceTest {
 		@Override
 		public Optional<Order> findById(OrderId orderId) {
 			return Optional.empty();
+		}
+
+		@Override
+		public List<Order> findStuckOrderCandidates(java.util.Collection<OrderStatus> statuses, Instant cutoff, int limit) {
+			return List.of();
 		}
 
 		@Override

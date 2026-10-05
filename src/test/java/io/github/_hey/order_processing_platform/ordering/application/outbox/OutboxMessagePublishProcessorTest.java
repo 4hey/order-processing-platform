@@ -404,6 +404,11 @@ class OutboxMessagePublishProcessorTest {
 							&& inspectionView.issueKey().equals(issueKey)
 							&& !inspectionView.resolved());
 		}
+
+		@Override
+		public List<OrderInspectionView> findResolvableStuckOrders(int limit) {
+			return List.of();
+		}
 	}
 
 	private static class CapturingOutboxMessagePublisher implements OutboxMessagePublisher {

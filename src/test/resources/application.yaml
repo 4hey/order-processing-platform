@@ -2,6 +2,9 @@ ordering:
   outbox-publisher:
     scheduling:
       enabled: false
+  stuck-order-detector:
+    scheduling:
+      enabled: false
   rabbitmq:
     inventory-reservation-result:
       listener:

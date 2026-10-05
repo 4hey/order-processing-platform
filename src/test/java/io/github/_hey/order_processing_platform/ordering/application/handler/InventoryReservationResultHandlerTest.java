@@ -32,6 +32,7 @@ import io.github._hey.order_processing_platform.ordering.application.retry.Optim
 import io.github._hey.order_processing_platform.ordering.application.service.HandleInventoryReservationResultService;
 import io.github._hey.order_processing_platform.ordering.domain.model.Order;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
+import io.github._hey.order_processing_platform.ordering.domain.model.OrderStatus;
 
 class InventoryReservationResultHandlerTest {
 
@@ -145,6 +146,11 @@ class InventoryReservationResultHandlerTest {
 		}
 
 		@Override
+		public List<Order> findStuckOrderCandidates(java.util.Collection<OrderStatus> statuses, Instant cutoff, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(Order order) {
 		}
 	}
@@ -182,6 +188,11 @@ class InventoryReservationResultHandlerTest {
 		@Override
 		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
 			return false;
+		}
+
+		@Override
+		public List<OrderInspectionView> findResolvableStuckOrders(int limit) {
+			return List.of();
 		}
 	}
 }

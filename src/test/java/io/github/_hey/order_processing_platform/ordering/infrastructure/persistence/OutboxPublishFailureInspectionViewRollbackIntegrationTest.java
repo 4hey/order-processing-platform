@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -151,6 +152,11 @@ class OutboxPublishFailureInspectionViewRollbackIntegrationTest {
 		@Override
 		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
 			return false;
+		}
+
+		@Override
+		public List<OrderInspectionView> findResolvableStuckOrders(int limit) {
+			return List.of();
 		}
 	}
 }
