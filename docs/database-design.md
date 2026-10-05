@@ -486,8 +486,8 @@ index(aggregate_id)
 | `last_error` | text nullable | 最後のエラー内容 |
 | `detected_at` | timestamp | 検出日時 |
 | `suggested_action` | text nullable | 運用者向けの推奨対応 |
-| `resolved` | boolean | 解決済みか |
-| `resolved_at` | timestamp nullable | 解決日時 |
+| `resolved` | boolean | issue が解決済みか |
+| `resolved_at` | timestamp nullable | issue の解決日時 |
 
 ### issue_type
 
@@ -621,7 +621,13 @@ FOLLOW_UP_PROCESS_FAILED
 
 ### resolved
 
-`resolved` は、運用者または後続処理により確認・解決されたかどうかを表す。
+`resolved` は、その issue が解決済みであるかを表す。
+解決契機は `issue_type` により異なる。
+
+`STUCK_ORDER` では、後続の StuckOrderDetector 実行時に現在の Order status が検出時の status と異なることを確認し、`resolved = true`、`resolved_at = StuckOrderDetector の実行時刻` に更新する。
+
+初期実装では、`OUTBOX_PUBLISH_FAILED`、`CONFLICTING_MESSAGE`、`INVALID_MESSAGE` は自動解決しない。
+これらの issue の解決方法は運用 UI や後続の運用フローで扱う将来拡張対象とする。
 
 初期値は `false` とする。
 
@@ -751,6 +757,7 @@ RabbitMQ への publish は同一トランザクション内では行わない�
 ### 9.6 Stuck order の位置づけ
 
 `STUCK_ORDER` は、`Order` 集約のドメイン状態ではない。
+`orders` が注文状態の正本であり、`order_inspection_views` は運用者向けの Inspection View である。
 
 `Order` 集約の状態は、あくまで以下のような中間状態である。
 
@@ -760,6 +767,9 @@ AWAITING_PAYMENT_CONFIRMATION
 ```
 
 これらの状態が一定時間進まない場合に、運用上の観測結果として `STUCK_ORDER` を Inspection View に記録する。
+初期実装では、Order 更新時に STUCK_ORDER を即時解決することはしない。
+そのため、一時的に古い未解決 STUCK_ORDER が残ることは許容する。
+後続の StuckOrderDetector 実行で現在の `orders` を確認し、現在の Order status が検出時の status から進んでいる issue を `resolved = true`、`resolved_at = StuckOrderDetector の実行時刻` に更新する。
 
 ## 10. トランザクション境界との対応
 
@@ -933,17 +943,27 @@ commit
 
 ### 10.6 Stuck order detection
 
-StuckOrderDetector は、注文作成や外部結果反映とは別のトランザクションで実行する。
+StuckOrderDetector は orchestration のみを担当し、トランザクションは持たない。
+STUCK_ORDER の resolution と新規 detection は、それぞれ別 processor の別トランザクションで実行する。
+初期実装は single instance 前提であり、distributed lock、ShedLock、leader election、`FOR UPDATE` / `SKIP LOCKED`、claim 機構は導入しない。
+multi-instance 時の Detector 重複実行制御は将来拡張対象とする。
 
 ```text
-AWAITING_* のまま threshold を超えた Order を検索
-同じ Order に対する未解決の STUCK_ORDER がすでに存在するか確認
-存在する場合は何もしない
-存在しない場合は order_inspection_views に STUCK_ORDER を保存
-commit
+StuckOrderDetector.detect()
+  -> StuckOrderResolutionProcessor
+     BEGIN
+     解決可能な STUCK_ORDER を検索
+     resolved = true と resolved_at を保存
+     COMMIT
+  -> StuckOrderDetectionProcessor
+     BEGIN
+     未解決の STUCK_ORDER が存在しない stuck Order を検索
+     order_inspection_views に STUCK_ORDER を保存
+     COMMIT
 ```
 
 StuckOrderDetector は Order の状態を変更しない。
+STUCK_ORDER は結果整合性で扱い、Order 更新処理側に STUCK_ORDER 解決処理を追加しない。
 
 ## 11. 初期実装で扱わないこと
 
