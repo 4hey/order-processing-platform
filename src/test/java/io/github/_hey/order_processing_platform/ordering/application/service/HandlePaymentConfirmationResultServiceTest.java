@@ -351,6 +351,11 @@ class HandlePaymentConfirmationResultServiceTest {
 		}
 
 		@Override
+		public List<Order> findStuckOrderCandidates(java.util.Collection<OrderStatus> statuses, Instant cutoff, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(Order order) {
 			savedOrders.add(order);
 		}
@@ -391,6 +396,14 @@ class HandlePaymentConfirmationResultServiceTest {
 					.anyMatch(inspectionView -> inspectionView.issueType() == issueType
 							&& inspectionView.issueKey().equals(issueKey)
 							&& !inspectionView.resolved());
+		}
+
+		@Override
+		public List<OrderInspectionView> findResolvableStuckOrders(int limit) {
+			return savedViews.stream()
+					.filter(inspectionView -> inspectionView.issueType() == IssueType.STUCK_ORDER)
+					.filter(inspectionView -> !inspectionView.resolved())
+					.toList();
 		}
 	}
 }

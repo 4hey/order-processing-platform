@@ -477,7 +477,7 @@ public interface ProcessedMessageRepository {
 
 ### 6.6 OrderInspectionRepository
 
-`OrderInspectionRepository` は、運用者向け Inspection View の保存と重複確認を担う。
+`OrderInspectionRepository` は、運用者向け Inspection View の保存、重複確認、解決可能な STUCK_ORDER の検索を担う。
 
 ```java
 public interface OrderInspectionRepository {
@@ -487,6 +487,8 @@ public interface OrderInspectionRepository {
         IssueType issueType,
         String issueKey
     );
+
+    List<OrderInspectionView> findResolvableStuckOrders(int limit);
 }
 ```
 
@@ -510,23 +512,28 @@ STUCK_ORDER
 
 `OrderInspectionRepository` は `Order` 集約の Repository ではない。
 これは Query Model / Inspection View を保存するための Repository である。
+`findResolvableStuckOrders` は、現在の Order 状態を確認した結果、すでに stuck 条件を満たさなくなった未解決 STUCK_ORDER を batch 取得するために使用する。
 
-### 6.7 StuckOrderQueryRepository
+### 6.7 Stuck order candidate search
 
-`StuckOrderQueryRepository` は、滞留検出用の検索を担う。
+`OrderRepository` は、`StuckOrderDetector` が滞留候補を batch 取得するための最小限の検索 port を持つ。
 
 ```java
-public interface StuckOrderQueryRepository {
-    List<StuckOrderCandidate> findStuckOrderCandidates(
-        Instant thresholdTime,
+public interface OrderRepository {
+    Optional<Order> findById(OrderId orderId);
+    List<Order> findStuckOrderCandidates(
+        Collection<OrderStatus> statuses,
+        Instant cutoff,
         int limit
     );
+    void save(Order order);
 }
 ```
 
-この Repository は `Order` 集約を再構築するためではなく、運用上の検出対象を検索するために利用する。
+Application 層の port には JPA 固有型を露出させない。
+永続化実装では、対象 status、`status_changed_at`、未解決 `STUCK_ORDER` Inspection View の不存在によって候補を検索し、`status_changed_at` の古い順に最大 `limit` 件を返す。
 
-対象となる status は以下である。
+対象となる status は Application 層で管理し、検索 port に渡す。
 
 ```text
 AWAITING_INVENTORY_RESERVATION
@@ -1005,16 +1012,28 @@ commit
 
 ### 12.7 Stuck order detection
 
-`StuckOrderDetector` は、注文作成や外部結果反映とは別のトランザクションで実行する。
+`StuckOrderDetector` は orchestration のみを担当し、transaction は持たない。
+STUCK_ORDER の resolution と新規 detection は、それぞれ別 processor の別トランザクションで実行する。
+初期実装は single instance 前提であり、Detector 間の排他制御、distributed lock、leader election、claim 機構は導入しない。
 
 ```text
-AWAITING_* のまま threshold を超えた Order を検索
-未解決の STUCK_ORDER が存在するか確認
-存在しなければ OrderInspectionView を保存
-commit
+StuckOrderDetector.detect()
+  -> StuckOrderResolutionProcessor.resolveResolvableStuckOrders()
+     BEGIN
+解決可能な STUCK_ORDER を resolution batch で検索
+resolved = true と resolved_at を保存
+     COMMIT
+  -> StuckOrderDetectionProcessor.recordNewStuckOrders()
+     BEGIN
+未解決の STUCK_ORDER が存在しない stuck Order を detection batch で検索
+OrderInspectionView を保存
+     COMMIT
 ```
 
 StuckOrderDetector は Order の状態を変更しない。
+STUCK_ORDER は Order 状態の正本ではなく、運用者向け Inspection View である。
+そのため、Order 更新処理と StuckOrderDetector の間で厳密な同期を取る必要はない。
+Detector と Order 更新が並行した結果、一時的に古い未解決 STUCK_ORDER が残ることは許容し、後続の Detector 実行で現在の Order 状態を確認して resolved へ収束させる。
 
 ## 13. 外部結果の重複・矛盾・不正
 
@@ -1348,28 +1367,41 @@ status = AWAITING_PAYMENT_CONFIRMATION
 and status_changed_at < now - threshold
 ```
 
-初期実装では、threshold は固定値として扱う。
+初期実装は single instance 前提である。
+そのため、distributed lock、ShedLock、leader election、`FOR UPDATE` / `SKIP LOCKED`、複数 Detector 間の claim 機構は導入しない。
+multi-instance 対応は将来拡張対象とする。
+
+threshold は application configuration で設定する。
 
 例:
 
 ```text
-30 minutes
+ordering.stuck-order-detector.threshold = PT30M
+ordering.stuck-order-detector.detection-batch-size = 100
+ordering.stuck-order-detector.resolution-batch-size = 100
 ```
 
 処理フローは以下である。
 
 ```text
 StuckOrderDetector
-  -> stuck order candidates を取得
-  -> 未解決の STUCK_ORDER が存在するか確認
-  -> 存在しなければ OrderInspectionView を作成
-  -> order_inspection_views に保存
+  -> StuckOrderResolutionProcessor
+     -> 解決可能な STUCK_ORDER を取得
+     -> resolved = true と resolved_at を保存
+  -> StuckOrderDetectionProcessor
+     -> stuck order candidates を取得
+     -> OrderInspectionView を作成
+     -> order_inspection_views に保存
 ```
 
 `StuckOrderDetector` は、`Order` 集約の状態を変更しない。
 検出結果は、運用者向け Query Model / Inspection View に記録する。
 
 同じ注文に対して同じ `STUCK_ORDER` を重複して作成しないように、未解決の Inspection View がすでに存在する場合は追加作成しない。
+
+`STUCK_ORDER` は結果整合性で扱う。
+Order 更新処理側に STUCK_ORDER 解決処理を追加して即時同期する設計にはしない。
+古い未解決 STUCK_ORDER が一時的に残った場合も、後続の Detector 実行で resolved へ収束させる。
 
 `STUCK_ORDER` を検出するため、永続化モデルでは現在の状態に遷移した時刻として `status_changed_at` を保存する。
 `status_changed_at` の詳細は `docs/database-design.md` に記載する。
@@ -1480,10 +1512,11 @@ io.github._hey.order_processing_platform
 `ordering.application.inspection` は、運用者向け Query Model / Inspection View の application model を扱う package である。
 
 `ordering.application.inspection` は `Order` 集約の状態を変更しない。
-Inspection View の更新は、OutboxPublisher、外部結果処理 Application Service、StuckOrderDetectionJob などから発生する運用上の issue を記録するために行う。
+Inspection View の更新は、OutboxPublisher、外部結果処理 Application Service、StuckOrderDetector などから発生する運用上の issue を記録するために行う。
 
-`ordering.infrastructure.scheduling.StuckOrderDetectionJob` は定期実行の起動だけを担当する。
+`ordering.infrastructure.scheduling.StuckOrderDetectorScheduler` は定期実行の起動だけを担当する。
 滞留判定や Inspection View の更新判断は `ordering.application.inspection.StuckOrderDetector` に委譲する。
+`StuckOrderDetector` は processor を順に呼び出すだけで、transaction boundary は processor 側に置く。
 
 将来的には ArchUnit により、以下の依存方向を検査する。
 

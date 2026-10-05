@@ -197,6 +197,11 @@ class OutboxPublisherTest {
 		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
 			return false;
 		}
+
+		@Override
+		public List<OrderInspectionView> findResolvableStuckOrders(int limit) {
+			return List.of();
+		}
 	}
 
 	private static class NoopOrderInspectionIdGenerator implements OrderInspectionIdGenerator {

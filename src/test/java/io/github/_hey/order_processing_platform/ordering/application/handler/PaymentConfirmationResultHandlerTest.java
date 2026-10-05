@@ -31,6 +31,7 @@ import io.github._hey.order_processing_platform.ordering.application.retry.Optim
 import io.github._hey.order_processing_platform.ordering.application.service.HandlePaymentConfirmationResultService;
 import io.github._hey.order_processing_platform.ordering.domain.model.Order;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
+import io.github._hey.order_processing_platform.ordering.domain.model.OrderStatus;
 
 class PaymentConfirmationResultHandlerTest {
 
@@ -144,6 +145,11 @@ class PaymentConfirmationResultHandlerTest {
 		}
 
 		@Override
+		public List<Order> findStuckOrderCandidates(java.util.Collection<OrderStatus> statuses, Instant cutoff, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(Order order) {
 		}
 	}
@@ -181,6 +187,11 @@ class PaymentConfirmationResultHandlerTest {
 		@Override
 		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
 			return false;
+		}
+
+		@Override
+		public List<OrderInspectionView> findResolvableStuckOrders(int limit) {
+			return List.of();
 		}
 	}
 }
