@@ -6,7 +6,6 @@ import java.time.Instant;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
-import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
@@ -68,12 +67,13 @@ public class OutboxMessagePublishProcessor {
 	}
 
 	private void saveOutboxPublishFailedInspectionView(OutboxMessage message) {
-		if (!orderInspectionRepository.existsUnresolvedIssue(IssueType.OUTBOX_PUBLISH_FAILED, message.id())) {
-			orderInspectionRepository.save(OrderInspectionView.outboxPublishFailed(
-					orderInspectionIdGenerator.generate(),
-					message,
-					Instant.now(clock)
-			));
+		OrderInspectionView inspectionView = OrderInspectionView.outboxPublishFailed(
+				orderInspectionIdGenerator.generate(),
+				message,
+				Instant.now(clock)
+		);
+		if (!orderInspectionRepository.existsUnresolvedIssue(inspectionView)) {
+			orderInspectionRepository.save(inspectionView);
 		}
 	}
 

@@ -23,7 +23,6 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
-import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessage;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessagePublishProcessor;
@@ -150,7 +149,7 @@ class OutboxPublishFailureInspectionViewRollbackIntegrationTest {
 		}
 
 		@Override
-		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+		public boolean existsUnresolvedIssue(OrderInspectionView inspectionView) {
 			return false;
 		}
 

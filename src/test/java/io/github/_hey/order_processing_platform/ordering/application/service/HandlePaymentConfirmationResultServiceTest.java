@@ -391,11 +391,11 @@ class HandlePaymentConfirmationResultServiceTest {
 		}
 
 		@Override
-		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+		public boolean existsUnresolvedIssue(OrderInspectionView inspectionView) {
 			return savedViews.stream()
-					.anyMatch(inspectionView -> inspectionView.issueType() == issueType
-							&& inspectionView.issueKey().equals(issueKey)
-							&& !inspectionView.resolved());
+					.anyMatch(savedView -> savedView.issueType() == inspectionView.issueType()
+							&& savedView.issueKey().equals(inspectionView.issueKey())
+							&& !savedView.resolved());
 		}
 
 		@Override

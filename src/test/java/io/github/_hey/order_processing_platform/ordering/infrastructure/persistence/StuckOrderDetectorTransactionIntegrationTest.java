@@ -228,8 +228,8 @@ class StuckOrderDetectorTransactionIntegrationTest {
 		}
 
 		@Override
-		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
-			return delegate.existsUnresolvedIssue(issueType, issueKey);
+		public boolean existsUnresolvedIssue(OrderInspectionView inspectionView) {
+			return delegate.existsUnresolvedIssue(inspectionView);
 		}
 
 		@Override

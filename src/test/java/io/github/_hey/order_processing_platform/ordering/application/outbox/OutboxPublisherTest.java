@@ -13,7 +13,6 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
-import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
@@ -194,7 +193,7 @@ class OutboxPublisherTest {
 		}
 
 		@Override
-		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+		public boolean existsUnresolvedIssue(OrderInspectionView inspectionView) {
 			return false;
 		}
 

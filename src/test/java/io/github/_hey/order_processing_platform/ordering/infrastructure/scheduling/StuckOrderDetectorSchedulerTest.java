@@ -112,7 +112,7 @@ class StuckOrderDetectorSchedulerTest {
 		}
 
 		@Override
-		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+		public boolean existsUnresolvedIssue(OrderInspectionView inspectionView) {
 			return false;
 		}
 
