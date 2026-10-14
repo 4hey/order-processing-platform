@@ -211,7 +211,7 @@ Application Service は RabbitMQ に直接 publish しない。
 
 Application Service は、Order の保存と OutboxMessage の保存を同一トランザクションで行う。
 
-OutboxPublisher は、commit 後に `PENDING` の OutboxMessage を取得し、OutboxMessage 単位の配送処理を起動する。
+OutboxPublisher は、commit 後に stale な `PROCESSING` の復旧、`PENDING` の処理開始、OutboxMessage 単位の配送処理を起動する。
 RabbitMQ への publish と publish 結果に応じた状態更新は、OutboxMessagePublishProcessor が message 単位で行う。
 
 ### 主なカラム
@@ -227,6 +227,8 @@ RabbitMQ への publish と publish 結果に応じた状態更新は、OutboxMe
 | `routing_key` | varchar | RabbitMQ routing key |
 | `status` | varchar | publish 状態 |
 | `occurred_at` | timestamp | DomainEvent が発生した時刻 |
+| `processing_started_at` | timestamp nullable | PROCESSING に遷移した時刻 |
+| `processing_token` | varchar nullable | PROCESSING の処理試行を識別する token |
 | `created_at` | timestamp | OutboxMessage を作成した時刻 |
 | `published_at` | timestamp nullable | RabbitMQ publish 成功時刻 |
 | `publish_failure_count` | integer | publish 失敗回数 |
@@ -238,19 +240,58 @@ RabbitMQ への publish と publish 結果に応じた状態更新は、OutboxMe
 
 ```text
 PENDING
+PROCESSING
 PUBLISHED
 FAILED
 ```
 
 初期状態は `PENDING` とする。
 
-RabbitMQ への publish に成功した場合、`PUBLISHED` に更新する。
+処理開始時に `PROCESSING` に更新し、`processing_started_at` と `processing_token` を設定する。
+`processing_token` は処理試行ごとに発行され、publish 結果を保存する際に古い処理試行による上書きを防ぐために使う。
+
+RabbitMQ への publish に成功した場合、`PUBLISHED` に更新し、`processing_started_at` と `processing_token` を `null` に戻す。
 
 publish に失敗した場合、`publish_failure_count` と `last_error` を更新する。
+再試行可能な場合は `PENDING` に戻し、`processing_started_at` と `processing_token` を `null` に戻す。
 
 publish 失敗回数上限に達した場合、`FAILED` に更新する。
+この場合も `processing_started_at` と `processing_token` は `null` に戻す。
 
 `FAILED` になった OutboxMessage は、`order_inspection_views` に `OUTBOX_PUBLISH_FAILED` として記録する。
+
+### processing_token
+
+`processing_token` は、OutboxMessage の処理試行を識別する token である。
+
+OutboxMessagePublishProcessor は、PROCESSING として取得した時点の `processing_token` を保持し、publish 結果を保存するときに DB 上の `processing_token` と一致することを条件に更新する。
+
+これは、以下の競合を防ぐためである。
+
+```text
+処理試行 A が PROCESSING として publish 中
+処理試行 A が timeout を超える
+stale recovery が PENDING に戻す
+処理試行 B が同じ message を PROCESSING にする
+処理試行 A が遅れて publish 結果を保存しようとする
+```
+
+この場合、処理試行 A の token と DB 上の token は一致しないため、処理試行 A の保存結果は採用しない。
+
+想定する更新条件は以下である。
+
+```sql
+UPDATE outbox_messages
+SET status = :status,
+    processing_started_at = :processing_started_at,
+    processing_token = :processing_token,
+    published_at = :published_at,
+    publish_failure_count = :publish_failure_count,
+    last_error = :last_error
+WHERE id = :id
+  AND status = 'PROCESSING'
+  AND processing_token = :expected_processing_token;
+```
 
 ### event_type
 
@@ -330,26 +371,52 @@ queue への振り分けは、`routing_key` と binding により行う。
 - `routing_key` は not null
 - `status` は not null
 - `occurred_at` は not null
+- `status == PROCESSING` の場合、`processing_started_at` を持つ
+- `status == PROCESSING` の場合、`processing_token` を持つ
+- `status != PROCESSING` の場合、`processing_started_at` は持たない
+- `status != PROCESSING` の場合、`processing_token` は持たない
 - `created_at` は not null
 - `publish_failure_count` は 0 以上
 
 ### 主な index 候補
 
-OutboxPublisher が未配送 message を古い順に取得するため、以下の index を検討する。
-
-```text
-index(status, created_at)
-```
-
-これは主に以下の検索を想定する。
+OutboxPublisher が未配送 message を古い順に取得するため、以下の検索を想定する。
 
 ```sql
 SELECT *
 FROM outbox_messages
 WHERE status = 'PENDING'
 ORDER BY created_at
-LIMIT 100;
+LIMIT 100
+FOR UPDATE SKIP LOCKED;
 ```
+
+この検索に対する index 候補は以下である。
+
+```text
+index(status, created_at)
+```
+
+stale な処理中 message の復旧では、以下の検索を想定する。
+
+```sql
+SELECT *
+FROM outbox_messages
+WHERE status = 'PROCESSING'
+  AND processing_started_at < :threshold
+ORDER BY processing_started_at
+LIMIT 100
+FOR UPDATE SKIP LOCKED;
+```
+
+この検索に対する index 候補は以下である。
+
+```text
+index(status, processing_started_at)
+```
+
+`FOR UPDATE SKIP LOCKED` は Infrastructure 上の実現方法である。
+RabbitMQ publish 中には、これらの取得時の row lock を保持しない。
 
 PostgreSQL では、OutboxPublisher が `PENDING` だけを取得する用途に絞る場合、以下の partial index も候補になる。
 
@@ -359,15 +426,7 @@ ON outbox_messages (created_at)
 WHERE status = 'PENDING';
 ```
 
-初期実装では、まず `index(status, created_at)` を候補とする。
-
-注文単位で OutboxMessage の配送状況を調査するため、以下の index を検討する。
-
-```text
-index(aggregate_type, aggregate_id)
-```
-
-これは主に以下の検索を想定する。
+注文単位で OutboxMessage の配送状況を調査するため、以下の検索を想定する。
 
 ```sql
 SELECT *
@@ -377,9 +436,15 @@ WHERE aggregate_type = 'Order'
 ORDER BY created_at;
 ```
 
+この検索に対する index 候補は以下である。
+
+```text
+index(aggregate_type, aggregate_id)
+```
+
 ### 補足
 
-`outbox_messages` は RabbitMQ への配送状態の正本である。
+`outbox_messages` は OutboxPublisher が管理する配送処理状態の正本である。
 
 運用者向けに表示する配送失敗や再試行上限到達は、`order_inspection_views` に記録する。
 
@@ -921,22 +986,36 @@ Invalid message 受信
 
 ### 10.5 Outbox publish
 
-OutboxPublisher / OutboxMessagePublishProcessor は、注文作成や外部結果反映とは別トランザクションで動作する。
-OutboxPublisher は `PENDING` OutboxMessage の取得と配送処理の起動を担当し、OutboxMessagePublishProcessor が message 単位の transaction boundary になる。
+OutboxPublisher は、注文作成や外部結果反映とは別トランザクションで動作する。
+OutboxPublisher 自体は orchestration のみを担当し、各 Processor が transaction boundary になる。
 
 ```text
-PENDING OutboxMessage 取得
-OutboxMessagePublishProcessor に渡す
+StaleOutboxMessageRecoveryProcessor
+  stale PROCESSING OutboxMessage 取得
+  processing_started_at / processing_token を null に戻す
+  PENDING に戻す
+
+OutboxMessageProcessingStartProcessor
+  PENDING OutboxMessage 取得
+  processing_token を発行
+  PROCESSING に更新
+
+OutboxMessagePublishProcessor
+  PROCESSING OutboxMessage を処理する
   RabbitMQ publish
-  OutboxMessage を PUBLISHED に更新
+  processing_token が一致する場合だけ OutboxMessage を更新
+  成功時は PUBLISHED に更新
 ```
 
 publish に失敗した場合、`publish_failure_count` と `last_error` を更新する。
+再試行可能な場合は `PENDING` に戻し、`processing_started_at` と `processing_token` を `null` に戻す。
 
 publish 失敗回数上限に達した場合、以下を行う。
 
 ```text
 outbox_messages.status を FAILED に更新
+outbox_messages.processing_started_at を null に更新
+outbox_messages.processing_token を null に更新
 order_inspection_views に OUTBOX_PUBLISH_FAILED を保存
 commit
 ```

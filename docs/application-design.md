@@ -29,9 +29,16 @@
 - Application Component の責務
 - Repository interface
 - OrderIdGenerator
+- OutboxMessageIdGenerator
 - OrderInspectionIdGenerator
+- OutboxProcessingTokenGenerator
 - OutboxMessage
+- OutboxMessageMapper
+- OutboxPayloadSerializer
 - OutboxPublisher
+- OutboxMessageProcessingStartProcessor
+- OutboxMessagePublishProcessor
+- StaleOutboxMessageRecoveryProcessor
 - RabbitMQ Listener
 - Result Handler
 - OptimisticLockRetryExecutor
@@ -431,7 +438,23 @@ public interface OrderIdGenerator {
 
 将来的に Snowflake 方式や外部ID発行サービスへ差し替え可能にする。
 
-### 6.3 OrderInspectionIdGenerator
+### 6.3 OutboxMessageIdGenerator
+
+`OutboxMessageIdGenerator` は OutboxMessage ID を生成する。
+
+```java
+public interface OutboxMessageIdGenerator {
+    String generate();
+}
+```
+
+`OutboxMessageMapper` は、配送対象 DomainEvent を OutboxMessage に変換するときに `OutboxMessageIdGenerator` で message ID を生成する。
+
+OutboxMessage は ID の生成方法を知らない。
+
+初期実装では UUID を利用する。
+
+### 6.4 OrderInspectionIdGenerator
 
 `OrderInspectionIdGenerator` は Inspection View ID を生成する。
 
@@ -445,21 +468,41 @@ public interface OrderInspectionIdGenerator {
 
 初期実装では UUID を利用する。
 
-### 6.4 OutboxMessageRepository
+### 6.5 OutboxProcessingTokenGenerator
 
-`OutboxMessageRepository` は、未配送または配送済みの OutboxMessage を保存・取得する。
+`OutboxProcessingTokenGenerator` は、OutboxMessage の処理試行を識別する token を生成する。
+
+```java
+public interface OutboxProcessingTokenGenerator {
+    String generate();
+}
+```
+
+OutboxMessage は token の生成方法を知らない。
+
+初期実装では UUID を利用する。
+
+### 6.6 OutboxMessageRepository
+
+`OutboxMessageRepository` は、OutboxMessage の取得および永続化を担う Application Port である。
 
 ```java
 public interface OutboxMessageRepository {
     void saveAll(List<OutboxMessage> messages);
     List<OutboxMessage> findPendingMessages(int limit);
+    List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit);
     void save(OutboxMessage message);
+    boolean saveIfProcessingTokenMatches(
+        OutboxMessage message,
+        String expectedProcessingToken
+    );
 }
 ```
 
 OutboxMessage は、配送対象 DomainEvent を RabbitMQ に publish するための永続化モデルである。
+`saveIfProcessingTokenMatches(...)` は、publish 結果を保存しようとしている処理が、現在 DB 上で `PROCESSING` として管理されている処理と同じであることを `processingToken` で確認するために使う。
 
-### 6.5 ProcessedMessageRepository
+### 6.7 ProcessedMessageRepository
 
 `ProcessedMessageRepository` は、受信済みメッセージの処理済み記録を管理する。
 
@@ -475,7 +518,7 @@ public interface ProcessedMessageRepository {
 `ProcessedMessage` は status を持つ処理キューではない。
 `processed_messages` にレコードが存在すること自体が、その consumer による処理済みを意味する。
 
-### 6.6 OrderInspectionRepository
+### 6.8 OrderInspectionRepository
 
 `OrderInspectionRepository` は、運用者向け Inspection View の保存、重複確認、解決可能な STUCK_ORDER の検索を担う。
 
@@ -511,7 +554,7 @@ STUCK_ORDER
 これは Query Model / Inspection View を保存するための Repository である。
 `findResolvableStuckOrders` は、現在の Order 状態を確認した結果、すでに stuck 条件を満たさなくなった未解決 STUCK_ORDER を batch 取得するために使用する。
 
-### 6.7 Stuck order candidate search
+### 6.9 Stuck order candidate search
 
 `OrderRepository` は、`StuckOrderDetector` が滞留候補を batch 取得するための最小限の検索 port を持つ。
 
@@ -575,6 +618,8 @@ exchange
 routingKey
 status
 occurredAt
+processingStartedAt
+processingToken
 publishedAt
 createdAt
 publishFailureCount
@@ -583,11 +628,16 @@ lastError
 
 初期状態は `PENDING` とする。
 
-RabbitMQ に publish 成功後、`PUBLISHED` に更新する。
+処理開始時に `PROCESSING` に更新し、`processingStartedAt` と `processingToken` を設定する。
+`processingToken` は、処理開始ごとに発行する token であり、publish 結果を保存する際の fencing に利用する。
+
+RabbitMQ に publish 成功後、`PUBLISHED` に更新し、`processingStartedAt` と `processingToken` を `null` に戻す。
+この状態更新は、処理開始時に取得した `processingToken` と DB 上の `processingToken` が一致する場合だけ成功する。
 
 publish 失敗時は publish 失敗として記録する。
+再試行可能な publish 失敗では `PENDING` に戻し、`processingStartedAt` と `processingToken` を `null` に戻して、次回以降の scheduled 実行で再試行できるようにする。
 
-publishFailureCount が上限に達した場合、`FAILED` に更新し、Inspection View に `OUTBOX_PUBLISH_FAILED` として記録する。
+publishFailureCount が上限に達した場合、`FAILED` に更新し、`processingStartedAt` と `processingToken` を `null` に戻した上で Inspection View に `OUTBOX_PUBLISH_FAILED` として記録する。
 
 ### 7.1 OutboxMessage に変換する DomainEvent
 
@@ -620,34 +670,56 @@ ItemsReserved
 
 ## 8. OutboxPublisher
 
-`OutboxPublisher` は、PENDING の OutboxMessage を取得し、OutboxMessage 単位の配送処理を起動する application component である。
+`OutboxPublisher` は、OutboxMessage の復旧、処理開始、配送処理を順に起動する orchestration component である。
 RabbitMQ への実際の publish は、`OutboxMessagePublisher` port の infrastructure 実装が担当する。
 
 初期実装では、Spring の `@Scheduled` による polling 型 publisher とする。
-`@Scheduled` は `OutboxPublisherScheduler` に付与し、`OutboxPublisher` は batch 取得と publish 処理の起動に集中する。
+`@Scheduled` は `OutboxPublisherScheduler` に付与し、`OutboxPublisher` 自体には transaction boundary を置かない。
+transaction boundary は、意味のある application operation を表す各 Processor に置く。
 
 ```text
 OutboxPublisherScheduler
   -> OutboxPublisher を定期実行
 
 OutboxPublisher
-  -> PENDING の OutboxMessage を取得
+  -> stale PROCESSING の復旧を起動
+  -> PENDING の処理開始を起動
+  -> PROCESSING の OutboxMessage を1件ずつ publish に渡す
+
+StaleOutboxMessageRecoveryProcessor
+  -> stale PROCESSING の OutboxMessage を取得
+  -> processingStartedAt と processingToken を null に戻す
+  -> PENDING に戻す
+  -> 保存する
+
+OutboxMessageProcessingStartProcessor
+  -> 処理開始可能な PENDING の OutboxMessage を取得
+  -> processingToken を発行する
+  -> PROCESSING に更新する
+  -> 保存する
 
 OutboxMessagePublishProcessor
   -> RabbitMQ に publish
-  -> 成功したら PUBLISHED に更新
-  -> 失敗したら publishFailureCount / lastError を更新
-  -> publishFailureCount が上限に達したら FAILED に更新
-  -> OUTBOX_PUBLISH_FAILED として Inspection View に記録
+  -> 成功したら processingToken が一致する場合だけ PUBLISHED に更新
+  -> 再試行可能な失敗なら processingToken が一致する場合だけ publishFailureCount / lastError を更新して PENDING に戻す
+  -> publishFailureCount が上限に達したら processingToken が一致する場合だけ FAILED に更新
+  -> FAILED の保存に成功した場合だけ OUTBOX_PUBLISH_FAILED として Inspection View に記録
 ```
 
 Application Service は RabbitMQ に直接 publish しない。
 
 OutboxPublisher は Application Service の外側にある配送担当である。
 
-初期実装では単一インスタンス前提とする。
-
 publish に失敗した OutboxMessage は、上限に達するまで次回以降の scheduled 実行で再試行する。
+
+`PROCESSING` のまま一定時間を超えた OutboxMessage は stale とみなし、次回以降の OutboxPublisher 実行で `PENDING` に戻す。
+この復旧は、RabbitMQ publish 成功後に `PUBLISHED` 保存前の process crash が発生した場合にも再配送を可能にする。
+そのため、配送保証は at-least-once であり、重複配送は consumer 側の冪等性で扱う。
+
+`processingToken` は stale recovery と publish result update の競合を fencing する。
+publish 中の message が timeout を超えて stale recovery により `PENDING` に戻り、別の処理試行として再び `PROCESSING` になった場合、古い publisher が後から `PUBLISHED` や `FAILED` を保存して新しい処理試行の状態を上書きしてはならない。
+そのため、OutboxMessagePublishProcessor は処理開始時点の `processingToken` を保持し、`OutboxMessageRepository.saveIfProcessingTokenMatches(...)` により、DB 上の token が一致する場合だけ状態を保存する。
+token が一致しない場合、その publish 処理の保存結果は採用せず、現在の DB 状態を優先する。
 
 再試行上限に達した OutboxMessage は `FAILED` として記録し、Query Model / Inspection View では運用者確認対象として表示する。
 
@@ -655,7 +727,9 @@ publish に失敗した OutboxMessage は、上限に達するまで次回以降
 
 本プロジェクトでは、Outbox pattern の基本的な目的である「Order 更新とメッセージ配送予定の永続化を同一トランザクションで行うこと」に加えて、配送失敗を運用者確認対象として記録することを示す。
 
-本番運用では、複数インスタンス実行時の同時配送制御、RabbitMQ への publish 成功判定、再試行間隔の制御、失敗メッセージの監視など、より堅牢な配送制御が必要になる。
+Infrastructure 層では、処理開始対象や復旧対象の選択を PostgreSQL の `FOR UPDATE SKIP LOCKED` で実現する。
+ただし Application 層の port と processor は、その排他制御方式を知らない。
+RabbitMQ publish 中には、処理開始対象選択時の row lock を保持しない。
 
 ## 9. RabbitMQ 連携
 
@@ -992,17 +1066,31 @@ Invalid message 受信
 OutboxPublisher は、注文作成や外部結果反映とは別トランザクションで動作する。
 
 ```text
-PENDING OutboxMessage 取得
-RabbitMQ publish
-OutboxMessage を PUBLISHED に更新
+TX1 StaleOutboxMessageRecoveryProcessor
+  stale PROCESSING OutboxMessage 取得
+  processingStartedAt / processingToken を null に戻す
+  PENDING に戻す
+
+TX2 OutboxMessageProcessingStartProcessor
+  PENDING OutboxMessage 取得
+  processingToken 発行
+  PROCESSING に更新
+
+TX3.. OutboxMessagePublishProcessor
+  PROCESSING OutboxMessage ごとに RabbitMQ publish
+  processingToken が一致する場合だけ publish 結果を保存
+  成功時は PUBLISHED に更新
 ```
 
-publish 失敗時は、OutboxMessage に publish 失敗を記録し、`PENDING` のまま残す。
+publish 失敗時は、OutboxMessage に publish 失敗を記録する。
+再試行可能な場合は `PENDING` に戻し、`processingStartedAt` と `processingToken` を `null` に戻す。
 
 publishFailureCount が上限に達した場合は、以下を行う。
 
 ```text
 OutboxMessage を FAILED に更新
+processingStartedAt を null に戻す
+processingToken を null に戻す
 OrderInspectionView を OUTBOX_PUBLISH_FAILED として保存
 commit
 ```
@@ -1492,9 +1580,14 @@ io.github._hey.order_processing_platform
 
 `ordering.application.outbox.OutboxPublisher` は、保存済み OutboxMessage の取得と配送処理の起動を担当する application component として扱う。
 
+`ordering.application.outbox.OutboxMessageProcessingStartProcessor` は、PENDING の OutboxMessage を処理開始対象として取得し、`processingToken` を発行して PROCESSING に更新する application component として扱う。
+
 `ordering.application.outbox.OutboxMessagePublishProcessor` は、OutboxMessage 単位の publish、publish failure count 更新、FAILED 化、Inspection View 記録判断を担当する application component として扱う。
+publish 結果の保存は、処理開始時点の `processingToken` が DB 上の `processingToken` と一致する場合だけ行う。
 
 `ordering.application.port.OutboxMessagePublisher` は、OutboxMessage を外部 message broker に publish するための port である。
+
+`ordering.application.port.OutboxProcessingTokenGenerator` は、OutboxMessage の処理試行を識別する token を発行するための port である。
 
 `ordering.infrastructure.messaging.rabbitmq.RabbitMqOutboxMessagePublisher` は、`OutboxMessagePublisher` port の RabbitMQ 実装である。
 
@@ -1535,7 +1628,7 @@ Application 層以降は、以下の順で実装する。
 2. `docs/openapi.yaml` の作成
 3. `docs/database-design.md` の作成
 4. `OrderRepository`, `OrderIdGenerator` の interface 作成
-5. `OutboxMessage`, `OutboxMessageRepository` の interface 作成
+5. `OutboxMessage`, `OutboxMessageRepository`, `OutboxMessageIdGenerator`, `OutboxPayloadSerializer` の interface 作成
 6. 配送対象 DomainEvent を OutboxMessage に変換する mapper の作成
 7. `CreateOrderService` で Order 保存と配送対象 DomainEvent の OutboxMessage 保存を実装
 8. `ProcessedMessage`, `ProcessedMessageRepository` の interface 作成
@@ -1544,7 +1637,7 @@ Application 層以降は、以下の順で実装する。
 11. `OptimisticLockRetryExecutor` の実装
 12. `InventoryReservationResultHandler`, `PaymentConfirmationResultHandler` の実装
 13. PostgreSQL 永続化
-14. OutboxPublisher の実装
+14. `OutboxProcessingTokenGenerator`, OutboxPublisher, OutboxMessageProcessingStartProcessor, OutboxMessagePublishProcessor, StaleOutboxMessageRecoveryProcessor の実装
 15. RabbitMQ publish / listener 実装
 16. Inventory / Payment simulator 実装
 17. Notification / Inventory release simulator 実装

@@ -18,6 +18,9 @@ io.github._hey.order_processing_platform
       OutboxMessageStatus
       OutboxMessageRepository
       OutboxPublisher
+      OutboxMessageProcessingStartProcessor
+      OutboxMessagePublishProcessor
+      StaleOutboxMessageRecoveryProcessor
     inbox
       ProcessedMessage
       ProcessedMessageRepository
@@ -59,6 +62,10 @@ ordering.application.outbox
   OutboxMessage
   OutboxMessageStatus
   OutboxMessageMapper
+  OutboxPublisher
+  OutboxMessageProcessingStartProcessor
+  OutboxMessagePublishProcessor
+  StaleOutboxMessageRecoveryProcessor
   payload
 ```
 
@@ -92,6 +99,7 @@ ordering.application.port
 ordering.application.port
   OrderIdGenerator
   OutboxMessageIdGenerator
+  OutboxProcessingTokenGenerator
   OrderInspectionIdGenerator
 ```
 
@@ -134,6 +142,7 @@ ordering.infrastructure.id
   UuidOrderIdGenerator
   UuidOutboxMessageIdGenerator
   UuidOrderInspectionIdGenerator
+  UuidOutboxProcessingTokenGenerator
 ```
 
 RabbitMQ publisher / listener adapter は、後続の実装段階で `ordering.infrastructure.messaging.rabbitmq` 配下に配置する。
