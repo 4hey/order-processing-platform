@@ -45,6 +45,12 @@ class OutboxMessageEntity {
 	@Column(name = "occurred_at", nullable = false)
 	private Instant occurredAt;
 
+	@Column(name = "processing_started_at")
+	private Instant processingStartedAt;
+
+	@Column(name = "processing_token", length = 100)
+	private String processingToken;
+
 	@Column(name = "published_at")
 	private Instant publishedAt;
 
@@ -70,6 +76,8 @@ class OutboxMessageEntity {
 		this.routingKey = message.routingKey();
 		this.status = message.status().name();
 		this.occurredAt = message.occurredAt();
+		this.processingStartedAt = message.processingStartedAt();
+		this.processingToken = message.processingToken();
 		this.publishedAt = message.publishedAt();
 		this.createdAt = message.createdAt();
 		this.publishFailureCount = message.publishFailureCount();
@@ -82,6 +90,8 @@ class OutboxMessageEntity {
 
 	void updateFrom(OutboxMessage message) {
 		this.status = message.status().name();
+		this.processingStartedAt = message.processingStartedAt();
+		this.processingToken = message.processingToken();
 		this.publishedAt = message.publishedAt();
 		this.publishFailureCount = message.publishFailureCount();
 		this.lastError = message.lastError();
@@ -98,6 +108,8 @@ class OutboxMessageEntity {
 				routingKey,
 				OutboxMessageStatus.valueOf(status),
 				occurredAt,
+				processingStartedAt,
+				processingToken,
 				publishedAt,
 				createdAt,
 				publishFailureCount,

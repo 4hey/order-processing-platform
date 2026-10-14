@@ -7,8 +7,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessageProcessingStartProcessor;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessagePublishProcessor;
-import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxPublisher;
+import io.github._hey.order_processing_platform.ordering.application.outbox.StaleOutboxMessageRecoveryProcessor;
 import io.github._hey.order_processing_platform.ordering.application.inspection.StuckOrderDetectionProcessor;
 import io.github._hey.order_processing_platform.ordering.application.inspection.StuckOrderDetector;
 import io.github._hey.order_processing_platform.ordering.application.inspection.StuckOrderResolutionProcessor;
@@ -17,6 +18,7 @@ import io.github._hey.order_processing_platform.ordering.application.port.OrderI
 import io.github._hey.order_processing_platform.ordering.application.port.OrderRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessagePublisher;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
+import io.github._hey.order_processing_platform.ordering.application.port.OutboxProcessingTokenGenerator;
 import io.github._hey.order_processing_platform.ordering.application.retry.OptimisticLockRetryExecutor;
 
 @Configuration
@@ -49,12 +51,33 @@ public class OrderingApplicationConfiguration {
 	}
 
 	@Bean
-	public OutboxPublisher outboxPublisher(
+	public OutboxMessageProcessingStartProcessor outboxMessageProcessingStartProcessor(
 			OutboxMessageRepository outboxMessageRepository,
-			OutboxMessagePublishProcessor processor,
-			@Value("${ordering.outbox-publisher.batch-size:100}") int batchSize
+			OutboxProcessingTokenGenerator processingTokenGenerator,
+			Clock clock,
+			@Value("${ordering.outbox-publisher.processing-start-batch-size:100}") int batchSize
 	) {
-		return new OutboxPublisher(outboxMessageRepository, processor, batchSize);
+		return new OutboxMessageProcessingStartProcessor(
+				outboxMessageRepository,
+				processingTokenGenerator,
+				clock,
+				batchSize
+		);
+	}
+
+	@Bean
+	public StaleOutboxMessageRecoveryProcessor staleOutboxMessageRecoveryProcessor(
+			OutboxMessageRepository outboxMessageRepository,
+			Clock clock,
+			@Value("${ordering.outbox-publisher.processing-timeout:PT5M}") Duration processingTimeout,
+			@Value("${ordering.outbox-publisher.recovery-batch-size:100}") int batchSize
+	) {
+		return new StaleOutboxMessageRecoveryProcessor(
+				outboxMessageRepository,
+				clock,
+				processingTimeout,
+				batchSize
+		);
 	}
 
 	@Bean

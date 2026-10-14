@@ -3,37 +3,40 @@ package io.github._hey.order_processing_platform.ordering.application.outbox;
 import java.util.ArrayList;
 import java.util.List;
 
-import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
-import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
+import org.springframework.stereotype.Component;
 
+import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
+
+@Component
 public class OutboxPublisher {
 
-	private final OutboxMessageRepository outboxMessageRepository;
-	private final OutboxMessagePublishProcessor processor;
-	private final int batchSize;
+	private final StaleOutboxMessageRecoveryProcessor recoveryProcessor;
+	private final OutboxMessageProcessingStartProcessor processingStartProcessor;
+	private final OutboxMessagePublishProcessor publishProcessor;
 
 	public OutboxPublisher(
-			OutboxMessageRepository outboxMessageRepository,
-			OutboxMessagePublishProcessor processor,
-			int batchSize
+			StaleOutboxMessageRecoveryProcessor recoveryProcessor,
+			OutboxMessageProcessingStartProcessor processingStartProcessor,
+			OutboxMessagePublishProcessor publishProcessor
 	) {
-		validateOutboxMessageRepository(outboxMessageRepository);
-		validateProcessor(processor);
-		validateBatchSize(batchSize);
+		validateRecoveryProcessor(recoveryProcessor);
+		validateProcessingStartProcessor(processingStartProcessor);
+		validatePublishProcessor(publishProcessor);
 
-		this.outboxMessageRepository = outboxMessageRepository;
-		this.processor = processor;
-		this.batchSize = batchSize;
+		this.recoveryProcessor = recoveryProcessor;
+		this.processingStartProcessor = processingStartProcessor;
+		this.publishProcessor = publishProcessor;
 	}
 
 	public void publishPendingMessages() {
-		List<OutboxMessage> messages = outboxMessageRepository.findPendingMessages(batchSize);
+		recoveryProcessor.recover();
+		List<OutboxMessage> messages = processingStartProcessor.start();
 		List<String> failedMessageIds = new ArrayList<>();
 		RuntimeException firstFailure = null;
 
 		for (OutboxMessage message : messages) {
 			try {
-				processor.publishOne(message);
+				publishProcessor.publishOne(message);
 			} catch (RuntimeException exception) {
 				failedMessageIds.add(message.id());
 				if (firstFailure == null) {
@@ -47,21 +50,21 @@ public class OutboxPublisher {
 		}
 	}
 
-	private static void validateOutboxMessageRepository(OutboxMessageRepository outboxMessageRepository) {
-		if (outboxMessageRepository == null) {
-			throw new ApplicationException("outboxMessageRepository is required");
+	private static void validateRecoveryProcessor(StaleOutboxMessageRecoveryProcessor recoveryProcessor) {
+		if (recoveryProcessor == null) {
+			throw new ApplicationException("recoveryProcessor is required");
 		}
 	}
 
-	private static void validateProcessor(OutboxMessagePublishProcessor processor) {
-		if (processor == null) {
-			throw new ApplicationException("processor is required");
+	private static void validateProcessingStartProcessor(OutboxMessageProcessingStartProcessor processingStartProcessor) {
+		if (processingStartProcessor == null) {
+			throw new ApplicationException("processingStartProcessor is required");
 		}
 	}
 
-	private static void validateBatchSize(int batchSize) {
-		if (batchSize < 1) {
-			throw new ApplicationException("batchSize must be greater than or equal to 1");
+	private static void validatePublishProcessor(OutboxMessagePublishProcessor publishProcessor) {
+		if (publishProcessor == null) {
+			throw new ApplicationException("publishProcessor is required");
 		}
 	}
 }

@@ -1,12 +1,11 @@
 package io.github._hey.order_processing_platform.ordering.infrastructure.persistence;
 
+import java.time.Instant;
 import java.util.List;
 
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessage;
-import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessageStatus;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 
 @Repository
@@ -27,10 +26,16 @@ public class JpaOutboxMessageRepository implements OutboxMessageRepository {
 
 	@Override
 	public List<OutboxMessage> findPendingMessages(int limit) {
-		return repository.findByStatusOrderByCreatedAtAsc(
-						OutboxMessageStatus.PENDING.name(),
-						PageRequest.of(0, limit)
-				).stream()
+		return repository.findPendingMessages(limit)
+				.stream()
+				.map(OutboxMessageEntity::toMessage)
+				.toList();
+	}
+
+	@Override
+	public List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit) {
+		return repository.findStaleProcessingMessages(threshold, limit)
+				.stream()
 				.map(OutboxMessageEntity::toMessage)
 				.toList();
 	}
@@ -42,5 +47,20 @@ public class JpaOutboxMessageRepository implements OutboxMessageRepository {
 						entity -> entity.updateFrom(message),
 						() -> repository.save(OutboxMessageEntity.from(message))
 				);
+	}
+
+	@Override
+	public boolean saveIfProcessingTokenMatches(OutboxMessage message, String expectedProcessingToken) {
+		int updatedRows = repository.updateIfProcessingTokenMatches(
+				message.id(),
+				message.status().name(),
+				message.processingStartedAt(),
+				message.processingToken(),
+				message.publishedAt(),
+				message.publishFailureCount(),
+				message.lastError(),
+				expectedProcessingToken
+		);
+		return updatedRows == 1;
 	}
 }
