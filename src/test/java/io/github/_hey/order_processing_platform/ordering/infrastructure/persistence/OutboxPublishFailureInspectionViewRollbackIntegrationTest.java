@@ -3,6 +3,7 @@ package io.github._hey.order_processing_platform.ordering.infrastructure.persist
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -23,7 +24,6 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
-import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessage;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessagePublishProcessor;
@@ -41,7 +41,9 @@ class OutboxPublishFailureInspectionViewRollbackIntegrationTest {
 
 	private static final Instant OCCURRED_AT = Instant.parse("2026-07-27T10:00:00Z");
 	private static final Instant CREATED_AT = Instant.parse("2026-07-27T10:01:00Z");
+	private static final Instant PROCESSING_STARTED_AT = Instant.parse("2026-07-27T10:01:30Z");
 	private static final Instant DETECTED_AT = Instant.parse("2026-07-27T10:02:00Z");
+	private static final String PROCESSING_TOKEN = "processing-token-001";
 
 	@Container
 	private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
@@ -72,7 +74,7 @@ class OutboxPublishFailureInspectionViewRollbackIntegrationTest {
 
 	@Test
 	void rollsBackOutboxMessageFailedUpdateWhenInspectionViewSaveFails() {
-		OutboxMessage message = pendingOutboxMessage();
+		OutboxMessage message = processingOutboxMessage();
 		outboxMessageRepository.save(message);
 
 		assertThatThrownBy(() -> processor.publishOne(message))
@@ -85,12 +87,16 @@ class OutboxPublishFailureInspectionViewRollbackIntegrationTest {
 						FROM outbox_messages
 						WHERE id = ?
 						  AND status = ?
+						  AND processing_started_at = ?
+						  AND processing_token = ?
 						  AND publish_failure_count = ?
 						  AND last_error = ?
 						""",
 				Integer.class,
 				"outbox-message-001",
-				OutboxMessageStatus.PENDING.name(),
+				OutboxMessageStatus.PROCESSING.name(),
+				Timestamp.from(PROCESSING_STARTED_AT),
+				PROCESSING_TOKEN,
 				2,
 				"previous error"
 		)).isEqualTo(1);
@@ -100,7 +106,7 @@ class OutboxPublishFailureInspectionViewRollbackIntegrationTest {
 		)).isZero();
 	}
 
-	private static OutboxMessage pendingOutboxMessage() {
+	private static OutboxMessage processingOutboxMessage() {
 		return OutboxMessage.reconstruct(
 				"outbox-message-001",
 				"InventoryReservationRequired",
@@ -109,8 +115,10 @@ class OutboxPublishFailureInspectionViewRollbackIntegrationTest {
 				"{\"orderId\":\"order-001\"}",
 				"ordering.events",
 				"inventory.reservation.required",
-				OutboxMessageStatus.PENDING,
+				OutboxMessageStatus.PROCESSING,
 				OCCURRED_AT,
+				PROCESSING_STARTED_AT,
+				PROCESSING_TOKEN,
 				null,
 				CREATED_AT,
 				2,
@@ -150,7 +158,7 @@ class OutboxPublishFailureInspectionViewRollbackIntegrationTest {
 		}
 
 		@Override
-		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+		public boolean existsUnresolvedIssue(OrderInspectionView inspectionView) {
 			return false;
 		}
 

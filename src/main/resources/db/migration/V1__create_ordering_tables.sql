@@ -54,18 +54,35 @@ CREATE TABLE outbox_messages (
     routing_key VARCHAR(255) NOT NULL,
     status VARCHAR(50) NOT NULL,
     occurred_at TIMESTAMP(6) WITH TIME ZONE NOT NULL,
+    processing_started_at TIMESTAMP(6) WITH TIME ZONE,
+    processing_token VARCHAR(100),
     published_at TIMESTAMP(6) WITH TIME ZONE,
     created_at TIMESTAMP(6) WITH TIME ZONE NOT NULL,
     publish_failure_count INTEGER NOT NULL,
     last_error TEXT,
     CONSTRAINT chk_outbox_messages_status CHECK (
-        status IN ('PENDING', 'PUBLISHED', 'FAILED')
+        status IN ('PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED')
+    ),
+    CONSTRAINT chk_outbox_messages_processing_state CHECK (
+        (
+            status = 'PROCESSING'
+            AND processing_started_at IS NOT NULL
+            AND processing_token IS NOT NULL
+        )
+        OR (
+            status <> 'PROCESSING'
+            AND processing_started_at IS NULL
+            AND processing_token IS NULL
+        )
     ),
     CONSTRAINT chk_outbox_messages_publish_failure_count CHECK (publish_failure_count >= 0)
 );
 
 CREATE INDEX idx_outbox_messages_status_created_at
     ON outbox_messages (status, created_at);
+
+CREATE INDEX idx_outbox_messages_status_processing_started_at
+    ON outbox_messages (status, processing_started_at);
 
 CREATE INDEX idx_outbox_messages_aggregate
     ON outbox_messages (aggregate_type, aggregate_id);

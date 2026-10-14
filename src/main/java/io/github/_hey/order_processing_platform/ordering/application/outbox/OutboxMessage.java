@@ -15,6 +15,8 @@ public class OutboxMessage {
 	private final String routingKey;
 	private OutboxMessageStatus status;
 	private final Instant occurredAt;
+	private Instant processingStartedAt;
+	private String processingToken;
 	private Instant publishedAt;
 	private final Instant createdAt;
 	private int publishFailureCount;
@@ -50,6 +52,8 @@ public class OutboxMessage {
 		this.routingKey = routingKey;
 		this.status = OutboxMessageStatus.PENDING;
 		this.occurredAt = occurredAt;
+		this.processingStartedAt = null;
+		this.processingToken = null;
 		this.publishedAt = null;
 		this.createdAt = createdAt;
 		this.publishFailureCount = 0;
@@ -66,6 +70,8 @@ public class OutboxMessage {
 			String routingKey,
 			OutboxMessageStatus status,
 			Instant occurredAt,
+			Instant processingStartedAt,
+			String processingToken,
 			Instant publishedAt,
 			Instant createdAt,
 			int publishFailureCount,
@@ -82,7 +88,7 @@ public class OutboxMessage {
 		validateInstant(occurredAt, "occurredAt");
 		validateInstant(createdAt, "createdAt");
 		validatePublishFailureCount(publishFailureCount);
-		validateMessageState(status, publishedAt, publishFailureCount, lastError);
+		validateMessageState(status, processingStartedAt, processingToken, publishedAt, publishFailureCount, lastError);
 
 		this.id = id;
 		this.eventType = eventType;
@@ -93,6 +99,8 @@ public class OutboxMessage {
 		this.routingKey = routingKey;
 		this.status = status;
 		this.occurredAt = occurredAt;
+		this.processingStartedAt = processingStartedAt;
+		this.processingToken = processingToken;
 		this.publishedAt = publishedAt;
 		this.createdAt = createdAt;
 		this.publishFailureCount = publishFailureCount;
@@ -133,6 +141,8 @@ public class OutboxMessage {
 			String routingKey,
 			OutboxMessageStatus status,
 			Instant occurredAt,
+			Instant processingStartedAt,
+			String processingToken,
 			Instant publishedAt,
 			Instant createdAt,
 			int publishFailureCount,
@@ -148,6 +158,8 @@ public class OutboxMessage {
 				routingKey,
 				status,
 				occurredAt,
+				processingStartedAt,
+				processingToken,
 				publishedAt,
 				createdAt,
 				publishFailureCount,
@@ -155,25 +167,45 @@ public class OutboxMessage {
 		);
 	}
 
-	public void markPublished(Instant publishedAt) {
-		validateInstant(publishedAt, "publishedAt");
+	public void startProcessing(Instant processingStartedAt, String processingToken) {
+		validateInstant(processingStartedAt, "processingStartedAt");
+		validateRequired(processingToken, "processingToken");
 		requireStatus(OutboxMessageStatus.PENDING, "outbox message must be pending");
 
+		this.status = OutboxMessageStatus.PROCESSING;
+		this.processingStartedAt = processingStartedAt;
+		this.processingToken = processingToken;
+	}
+
+	public void returnToPending() {
+		requireStatus(OutboxMessageStatus.PROCESSING, "outbox message must be processing");
+
+		this.status = OutboxMessageStatus.PENDING;
+		this.processingStartedAt = null;
+		this.processingToken = null;
+	}
+
+	public void markPublished(Instant publishedAt) {
+		validateInstant(publishedAt, "publishedAt");
+		requireStatus(OutboxMessageStatus.PROCESSING, "outbox message must be processing");
+
 		this.status = OutboxMessageStatus.PUBLISHED;
+		this.processingStartedAt = null;
+		this.processingToken = null;
 		this.publishedAt = publishedAt;
 		this.lastError = null;
 	}
 
 	public void recordPublishFailure(String lastError) {
 		validateRequired(lastError, "lastError");
-		requireStatus(OutboxMessageStatus.PENDING, "outbox message must be pending");
+		requireStatus(OutboxMessageStatus.PROCESSING, "outbox message must be processing");
 
 		this.publishFailureCount++;
 		this.lastError = lastError;
 	}
 
 	public void markFailed() {
-		requireStatus(OutboxMessageStatus.PENDING, "outbox message must be pending");
+		requireStatus(OutboxMessageStatus.PROCESSING, "outbox message must be processing");
 
 		if (publishFailureCount < 1) {
 			throw new ApplicationException("outbox message must have publish failure before failed");
@@ -183,6 +215,8 @@ public class OutboxMessage {
 		}
 
 		this.status = OutboxMessageStatus.FAILED;
+		this.processingStartedAt = null;
+		this.processingToken = null;
 	}
 
 	public String id() {
@@ -219,6 +253,14 @@ public class OutboxMessage {
 
 	public Instant occurredAt() {
 		return occurredAt;
+	}
+
+	public Instant processingStartedAt() {
+		return processingStartedAt;
+	}
+
+	public String processingToken() {
+		return processingToken;
 	}
 
 	public Instant publishedAt() {
@@ -263,10 +305,28 @@ public class OutboxMessage {
 
 	private static void validateMessageState(
 			OutboxMessageStatus status,
+			Instant processingStartedAt,
+			String processingToken,
 			Instant publishedAt,
 			int publishFailureCount,
 			String lastError
 	) {
+		if (status == OutboxMessageStatus.PROCESSING && processingStartedAt == null) {
+			throw new ApplicationException("processingStartedAt is required for processing outbox message");
+		}
+
+		if (status == OutboxMessageStatus.PROCESSING && (processingToken == null || processingToken.isBlank())) {
+			throw new ApplicationException("processingToken is required for processing outbox message");
+		}
+
+		if (status != OutboxMessageStatus.PROCESSING && processingStartedAt != null) {
+			throw new ApplicationException("processingStartedAt is allowed only for processing outbox message");
+		}
+
+		if (status != OutboxMessageStatus.PROCESSING && processingToken != null) {
+			throw new ApplicationException("processingToken is allowed only for processing outbox message");
+		}
+
 		if (status == OutboxMessageStatus.PUBLISHED && publishedAt == null) {
 			throw new ApplicationException("publishedAt is required for published outbox message");
 		}
@@ -277,6 +337,10 @@ public class OutboxMessage {
 
 		if (status == OutboxMessageStatus.FAILED && (lastError == null || lastError.isBlank())) {
 			throw new ApplicationException("lastError is required for failed outbox message");
+		}
+
+		if (status == OutboxMessageStatus.FAILED && publishFailureCount < 1) {
+			throw new ApplicationException("publishFailureCount is required for failed outbox message");
 		}
 
 		if (status == OutboxMessageStatus.PUBLISHED && lastError != null) {
@@ -291,7 +355,9 @@ public class OutboxMessage {
 			throw new ApplicationException("lastError is allowed only after publish failure");
 		}
 
-		if (status == OutboxMessageStatus.PENDING && publishFailureCount > 0 && lastError == null) {
+		if ((status == OutboxMessageStatus.PENDING || status == OutboxMessageStatus.PROCESSING)
+				&& publishFailureCount > 0
+				&& lastError == null) {
 			throw new ApplicationException("lastError is required after publish failure");
 		}
 	}

@@ -215,6 +215,8 @@ class OrderInspectionViewTest {
 				OutboxMessageStatus.FAILED,
 				OCCURRED_AT,
 				null,
+				null,
+				null,
 				CREATED_AT,
 				3,
 				"rabbitmq unavailable"

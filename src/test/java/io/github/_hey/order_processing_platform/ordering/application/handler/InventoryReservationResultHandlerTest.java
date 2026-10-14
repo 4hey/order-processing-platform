@@ -16,7 +16,6 @@ import io.github._hey.order_processing_platform.ordering.application.command.Inv
 import io.github._hey.order_processing_platform.ordering.application.command.InventoryReservationSucceeded;
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
 import io.github._hey.order_processing_platform.ordering.application.inbox.ProcessedMessage;
-import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessage;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessageMapper;
@@ -167,7 +166,17 @@ class InventoryReservationResultHandlerTest {
 		}
 
 		@Override
+		public List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(OutboxMessage message) {
+		}
+
+		@Override
+		public boolean saveIfProcessingTokenMatches(OutboxMessage message, String expectedProcessingToken) {
+			return true;
 		}
 	}
 
@@ -186,7 +195,7 @@ class InventoryReservationResultHandlerTest {
 		}
 
 		@Override
-		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+		public boolean existsUnresolvedIssue(OrderInspectionView inspectionView) {
 			return false;
 		}
 

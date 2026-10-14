@@ -23,8 +23,10 @@ class OutboxMessagePublishProcessorTest {
 
 	private static final Instant OCCURRED_AT = Instant.parse("2026-07-27T10:00:00Z");
 	private static final Instant CREATED_AT = Instant.parse("2026-07-27T10:01:00Z");
+	private static final Instant PROCESSING_STARTED_AT = Instant.parse("2026-07-27T10:01:30Z");
 	private static final Instant PUBLISHED_AT = Instant.parse("2026-07-27T10:02:00Z");
 	private static final Clock FIXED_CLOCK = Clock.fixed(PUBLISHED_AT, ZoneOffset.UTC);
+	private static final String PROCESSING_TOKEN = "processing-token-001";
 
 	@Test
 	void publishesMessageAndMarksItAsPublished() {
@@ -43,10 +45,13 @@ class OutboxMessagePublishProcessorTest {
 				.singleElement()
 				.satisfies(savedMessage -> {
 					assertThat(savedMessage.status()).isEqualTo(OutboxMessageStatus.PUBLISHED);
+					assertThat(savedMessage.processingStartedAt()).isNull();
+					assertThat(savedMessage.processingToken()).isNull();
 					assertThat(savedMessage.publishedAt()).isEqualTo(PUBLISHED_AT);
 					assertThat(savedMessage.publishFailureCount()).isZero();
 					assertThat(savedMessage.lastError()).isNull();
 				});
+		assertThat(repository.expectedProcessingTokens).containsExactly(PROCESSING_TOKEN);
 		assertThat(inspectionRepository.savedViews).isEmpty();
 	}
 
@@ -64,10 +69,13 @@ class OutboxMessagePublishProcessorTest {
 				.singleElement()
 				.satisfies(savedMessage -> {
 					assertThat(savedMessage.status()).isEqualTo(OutboxMessageStatus.PENDING);
+					assertThat(savedMessage.processingStartedAt()).isNull();
+					assertThat(savedMessage.processingToken()).isNull();
 					assertThat(savedMessage.publishedAt()).isNull();
 					assertThat(savedMessage.publishFailureCount()).isEqualTo(1);
 					assertThat(savedMessage.lastError()).isEqualTo("rabbitmq unavailable");
 				});
+		assertThat(repository.expectedProcessingTokens).containsExactly(PROCESSING_TOKEN);
 		assertThat(inspectionRepository.savedViews).isEmpty();
 	}
 
@@ -85,10 +93,13 @@ class OutboxMessagePublishProcessorTest {
 				.singleElement()
 				.satisfies(savedMessage -> {
 					assertThat(savedMessage.status()).isEqualTo(OutboxMessageStatus.FAILED);
+					assertThat(savedMessage.processingStartedAt()).isNull();
+					assertThat(savedMessage.processingToken()).isNull();
 					assertThat(savedMessage.publishedAt()).isNull();
 					assertThat(savedMessage.publishFailureCount()).isEqualTo(3);
 					assertThat(savedMessage.lastError()).isEqualTo("rabbitmq unavailable");
 				});
+		assertThat(repository.expectedProcessingTokens).containsExactly(PROCESSING_TOKEN);
 		assertThat(inspectionRepository.savedViews)
 				.singleElement()
 				.satisfies(inspectionView -> {
@@ -127,6 +138,8 @@ class OutboxMessagePublishProcessorTest {
 				.singleElement()
 				.satisfies(savedMessage -> {
 					assertThat(savedMessage.status()).isEqualTo(OutboxMessageStatus.FAILED);
+					assertThat(savedMessage.processingStartedAt()).isNull();
+					assertThat(savedMessage.processingToken()).isNull();
 					assertThat(savedMessage.publishFailureCount()).isEqualTo(3);
 				});
 		assertThat(inspectionRepository.savedViews)
@@ -149,6 +162,8 @@ class OutboxMessagePublishProcessorTest {
 				.singleElement()
 				.satisfies(savedMessage -> {
 					assertThat(savedMessage.status()).isEqualTo(OutboxMessageStatus.FAILED);
+					assertThat(savedMessage.processingStartedAt()).isNull();
+					assertThat(savedMessage.processingToken()).isNull();
 					assertThat(savedMessage.publishedAt()).isNull();
 					assertThat(savedMessage.publishFailureCount()).isEqualTo(1);
 					assertThat(savedMessage.lastError()).isEqualTo("rabbitmq unavailable");
@@ -177,6 +192,54 @@ class OutboxMessagePublishProcessorTest {
 	}
 
 	@Test
+	void ignoresPublishedResultWhenProcessingTokenNoLongerMatches() {
+		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository(false);
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
+		CapturingOutboxMessagePublisher publisher = new CapturingOutboxMessagePublisher();
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
+		OutboxMessage message = outboxMessage();
+
+		processor.publishOne(message);
+
+		assertThat(publisher.publishedMessages)
+				.extracting(OutboxMessage::id)
+				.containsExactly("message-001");
+		assertThat(repository.savedMessages).isEmpty();
+		assertThat(repository.expectedProcessingTokens).containsExactly(PROCESSING_TOKEN);
+		assertThat(inspectionRepository.savedViews).isEmpty();
+	}
+
+	@Test
+	void ignoresPublishFailureResultWhenProcessingTokenNoLongerMatches() {
+		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository(false);
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
+		FailingOutboxMessagePublisher publisher = new FailingOutboxMessagePublisher();
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
+		OutboxMessage message = outboxMessage();
+
+		processor.publishOne(message);
+
+		assertThat(repository.savedMessages).isEmpty();
+		assertThat(repository.expectedProcessingTokens).containsExactly(PROCESSING_TOKEN);
+		assertThat(inspectionRepository.savedViews).isEmpty();
+	}
+
+	@Test
+	void doesNotSaveInspectionViewForFailedStaleProcessingAttempt() {
+		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository(false);
+		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
+		FailingOutboxMessagePublisher publisher = new FailingOutboxMessagePublisher();
+		OutboxMessagePublishProcessor processor = processor(repository, inspectionRepository, publisher, 3);
+		OutboxMessage message = outboxMessageWithPublishFailureCount(2);
+
+		processor.publishOne(message);
+
+		assertThat(repository.savedMessages).isEmpty();
+		assertThat(repository.expectedProcessingTokens).containsExactly(PROCESSING_TOKEN);
+		assertThat(inspectionRepository.savedViews).isEmpty();
+	}
+
+	@Test
 	void rejectsNullOutboxMessage() {
 		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
 		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
@@ -192,7 +255,7 @@ class OutboxMessagePublishProcessorTest {
 	}
 
 	@Test
-	void rejectsOutboxMessageThatIsNotPending() {
+	void rejectsOutboxMessageThatIsNotProcessing() {
 		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository();
 		FakeOrderInspectionRepository inspectionRepository = new FakeOrderInspectionRepository();
 		CapturingOutboxMessagePublisher publisher = new CapturingOutboxMessagePublisher();
@@ -200,7 +263,7 @@ class OutboxMessagePublishProcessorTest {
 
 		assertThatThrownBy(() -> processor.publishOne(publishedOutboxMessage()))
 				.isInstanceOf(ApplicationException.class)
-				.hasMessage("outboxMessage must be pending");
+				.hasMessage("outboxMessage must be processing");
 
 		assertThat(publisher.publishedMessages).isEmpty();
 		assertThat(repository.savedMessages).isEmpty();
@@ -323,8 +386,10 @@ class OutboxMessagePublishProcessorTest {
 				"{\"orderId\":\"order-001\"}",
 				"ordering.events",
 				"inventory.reservation.required",
-				OutboxMessageStatus.PENDING,
+				OutboxMessageStatus.PROCESSING,
 				OCCURRED_AT,
+				PROCESSING_STARTED_AT,
+				PROCESSING_TOKEN,
 				null,
 				CREATED_AT,
 				publishFailureCount,
@@ -343,6 +408,8 @@ class OutboxMessagePublishProcessorTest {
 				"inventory.reservation.required",
 				OutboxMessageStatus.PUBLISHED,
 				OCCURRED_AT,
+				null,
+				null,
 				PUBLISHED_AT,
 				CREATED_AT,
 				0,
@@ -353,6 +420,16 @@ class OutboxMessagePublishProcessorTest {
 	private static class FakeOutboxMessageRepository implements OutboxMessageRepository {
 
 		private final List<OutboxMessage> savedMessages = new ArrayList<>();
+		private final List<String> expectedProcessingTokens = new ArrayList<>();
+		private final boolean saveResult;
+
+		private FakeOutboxMessageRepository() {
+			this(true);
+		}
+
+		private FakeOutboxMessageRepository(boolean saveResult) {
+			this.saveResult = saveResult;
+		}
 
 		@Override
 		public void saveAll(List<OutboxMessage> messages) {
@@ -365,8 +442,22 @@ class OutboxMessagePublishProcessorTest {
 		}
 
 		@Override
+		public List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit) {
+			throw new UnsupportedOperationException();
+		}
+
+		@Override
 		public void save(OutboxMessage message) {
-			savedMessages.add(message);
+			throw new UnsupportedOperationException();
+		}
+
+		@Override
+		public boolean saveIfProcessingTokenMatches(OutboxMessage message, String expectedProcessingToken) {
+			expectedProcessingTokens.add(expectedProcessingToken);
+			if (saveResult) {
+				savedMessages.add(message);
+			}
+			return saveResult;
 		}
 	}
 
@@ -383,7 +474,17 @@ class OutboxMessagePublishProcessorTest {
 		}
 
 		@Override
+		public List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit) {
+			throw new UnsupportedOperationException();
+		}
+
+		@Override
 		public void save(OutboxMessage message) {
+			throw new ApplicationException("outbox save failed");
+		}
+
+		@Override
+		public boolean saveIfProcessingTokenMatches(OutboxMessage message, String expectedProcessingToken) {
 			throw new ApplicationException("outbox save failed");
 		}
 	}
@@ -398,11 +499,11 @@ class OutboxMessagePublishProcessorTest {
 		}
 
 		@Override
-		public boolean existsUnresolvedIssue(IssueType issueType, String issueKey) {
+		public boolean existsUnresolvedIssue(OrderInspectionView inspectionView) {
 			return savedViews.stream()
-					.anyMatch(inspectionView -> inspectionView.issueType() == issueType
-							&& inspectionView.issueKey().equals(issueKey)
-							&& !inspectionView.resolved());
+					.anyMatch(savedView -> savedView.issueType() == inspectionView.issueType()
+							&& savedView.issueKey().equals(inspectionView.issueKey())
+							&& !savedView.resolved());
 		}
 
 		@Override

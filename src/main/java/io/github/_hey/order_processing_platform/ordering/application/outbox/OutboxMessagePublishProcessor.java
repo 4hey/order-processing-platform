@@ -3,19 +3,15 @@ package io.github._hey.order_processing_platform.ordering.application.outbox;
 import java.time.Clock;
 import java.time.Instant;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github._hey.order_processing_platform.ordering.application.exception.ApplicationException;
-import io.github._hey.order_processing_platform.ordering.application.inspection.IssueType;
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessagePublisher;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 
-@Component
 public class OutboxMessagePublishProcessor {
 
 	private final OutboxMessageRepository outboxMessageRepository;
@@ -31,7 +27,7 @@ public class OutboxMessagePublishProcessor {
 			OrderInspectionIdGenerator orderInspectionIdGenerator,
 			OutboxMessagePublisher outboxMessagePublisher,
 			Clock clock,
-			@Value("${ordering.outbox-publisher.max-publish-failure-count:3}") int maxPublishFailureCount
+			int maxPublishFailureCount
 	) {
 		validateOutboxMessageRepository(outboxMessageRepository);
 		validateOrderInspectionRepository(orderInspectionRepository);
@@ -52,31 +48,35 @@ public class OutboxMessagePublishProcessor {
 	public void publishOne(OutboxMessage message) {
 		validateOutboxMessage(message);
 
+		String processingToken = message.processingToken();
 		try {
 			outboxMessagePublisher.publish(message);
 		} catch (RuntimeException exception) {
 			message.recordPublishFailure(errorMessage(exception));
 			if (message.publishFailureCount() >= maxPublishFailureCount) {
 				message.markFailed();
+			} else {
+				message.returnToPending();
 			}
-			outboxMessageRepository.save(message);
-			if (message.status() == OutboxMessageStatus.FAILED) {
+			boolean saved = outboxMessageRepository.saveIfProcessingTokenMatches(message, processingToken);
+			if (saved && message.status() == OutboxMessageStatus.FAILED) {
 				saveOutboxPublishFailedInspectionView(message);
 			}
 			return;
 		}
 
 		message.markPublished(Instant.now(clock));
-		outboxMessageRepository.save(message);
+		outboxMessageRepository.saveIfProcessingTokenMatches(message, processingToken);
 	}
 
 	private void saveOutboxPublishFailedInspectionView(OutboxMessage message) {
-		if (!orderInspectionRepository.existsUnresolvedIssue(IssueType.OUTBOX_PUBLISH_FAILED, message.id())) {
-			orderInspectionRepository.save(OrderInspectionView.outboxPublishFailed(
-					orderInspectionIdGenerator.generate(),
-					message,
-					Instant.now(clock)
-			));
+		OrderInspectionView inspectionView = OrderInspectionView.outboxPublishFailed(
+				orderInspectionIdGenerator.generate(),
+				message,
+				Instant.now(clock)
+		);
+		if (!orderInspectionRepository.existsUnresolvedIssue(inspectionView)) {
+			orderInspectionRepository.save(inspectionView);
 		}
 	}
 
@@ -128,8 +128,11 @@ public class OutboxMessagePublishProcessor {
 		if (message == null) {
 			throw new ApplicationException("outboxMessage is required");
 		}
-		if (message.status() != OutboxMessageStatus.PENDING) {
-			throw new ApplicationException("outboxMessage must be pending");
+		if (message.status() != OutboxMessageStatus.PROCESSING) {
+			throw new ApplicationException("outboxMessage must be processing");
+		}
+		if (message.processingToken() == null || message.processingToken().isBlank()) {
+			throw new ApplicationException("outboxMessage processingToken is required");
 		}
 	}
 }

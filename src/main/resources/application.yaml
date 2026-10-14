@@ -14,6 +14,9 @@ ordering:
     scheduling:
       enabled: true
     fixed-delay-ms: 1000
+    processing-timeout: PT5M
+    recovery-batch-size: 100
+    processing-start-batch-size: 100
   stuck-order-detector:
     scheduling:
       enabled: true

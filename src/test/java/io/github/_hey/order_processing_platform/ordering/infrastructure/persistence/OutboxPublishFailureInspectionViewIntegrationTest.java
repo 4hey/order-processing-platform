@@ -37,7 +37,9 @@ class OutboxPublishFailureInspectionViewIntegrationTest {
 
 	private static final Instant OCCURRED_AT = Instant.parse("2026-07-27T10:00:00Z");
 	private static final Instant CREATED_AT = Instant.parse("2026-07-27T10:01:00Z");
+	private static final Instant PROCESSING_STARTED_AT = Instant.parse("2026-07-27T10:01:30Z");
 	private static final Instant DETECTED_AT = Instant.parse("2026-07-27T10:02:00Z");
+	private static final String PROCESSING_TOKEN = "processing-token-001";
 
 	@Container
 	private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
@@ -68,7 +70,7 @@ class OutboxPublishFailureInspectionViewIntegrationTest {
 
 	@Test
 	void recordsOutboxPublishFailedInspectionViewWhenMaxPublishFailureCountReached() {
-		OutboxMessage message = pendingOutboxMessage(2);
+		OutboxMessage message = processingOutboxMessage(2);
 		outboxMessageRepository.save(message);
 
 		processor.publishOne(message);
@@ -79,6 +81,7 @@ class OutboxPublishFailureInspectionViewIntegrationTest {
 						FROM outbox_messages
 						WHERE id = ?
 						  AND status = ?
+						  AND processing_started_at IS NULL
 						  AND publish_failure_count = ?
 						  AND last_error = ?
 						""",
@@ -124,7 +127,7 @@ class OutboxPublishFailureInspectionViewIntegrationTest {
 
 	@Test
 	void doesNotRecordInspectionViewBeforeMaxPublishFailureCountReached() {
-		OutboxMessage message = pendingOutboxMessage(1);
+		OutboxMessage message = processingOutboxMessage(1);
 		outboxMessageRepository.save(message);
 
 		processor.publishOne(message);
@@ -135,12 +138,17 @@ class OutboxPublishFailureInspectionViewIntegrationTest {
 				"outbox-message-001"
 		)).isEqualTo(OutboxMessageStatus.PENDING.name());
 		assertThat(jdbcTemplate.queryForObject(
+				"SELECT processing_started_at FROM outbox_messages WHERE id = ?",
+				Instant.class,
+				"outbox-message-001"
+		)).isNull();
+		assertThat(jdbcTemplate.queryForObject(
 				"SELECT COUNT(*) FROM order_inspection_views",
 				Integer.class
 		)).isZero();
 	}
 
-	private static OutboxMessage pendingOutboxMessage(int publishFailureCount) {
+	private static OutboxMessage processingOutboxMessage(int publishFailureCount) {
 		return OutboxMessage.reconstruct(
 				"outbox-message-001",
 				"InventoryReservationRequired",
@@ -149,8 +157,10 @@ class OutboxPublishFailureInspectionViewIntegrationTest {
 				"{\"orderId\":\"order-001\"}",
 				"ordering.events",
 				"inventory.reservation.required",
-				OutboxMessageStatus.PENDING,
+				OutboxMessageStatus.PROCESSING,
 				OCCURRED_AT,
+				PROCESSING_STARTED_AT,
+				PROCESSING_TOKEN,
 				null,
 				CREATED_AT,
 				publishFailureCount,
