@@ -420,8 +420,19 @@ class CreateOrderServiceTest {
 		}
 
 		@Override
+		public List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(OutboxMessage message) {
 			savedMessages.add(message);
+		}
+
+		@Override
+		public boolean saveIfProcessingTokenMatches(OutboxMessage message, String expectedProcessingToken) {
+			savedMessages.add(message);
+			return true;
 		}
 		}
 	}

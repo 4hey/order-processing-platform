@@ -3,6 +3,7 @@ package io.github._hey.order_processing_platform.ordering.infrastructure.persist
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -96,7 +97,17 @@ class CreateOrderTransactionIntegrationTest {
 		}
 
 		@Override
+		public List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(OutboxMessage message) {
+			throw new ApplicationException("outbox save failed");
+		}
+
+		@Override
+		public boolean saveIfProcessingTokenMatches(OutboxMessage message, String expectedProcessingToken) {
 			throw new ApplicationException("outbox save failed");
 		}
 	}

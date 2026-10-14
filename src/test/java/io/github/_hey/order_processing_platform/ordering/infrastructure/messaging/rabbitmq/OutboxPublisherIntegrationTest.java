@@ -38,7 +38,8 @@ import io.github._hey.order_processing_platform.ordering.application.outbox.Outb
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = {
-		"ordering.outbox-publisher.batch-size=10",
+		"ordering.outbox-publisher.recovery-batch-size=10",
+		"ordering.outbox-publisher.processing-start-batch-size=10",
 		"ordering.outbox-publisher.max-publish-failure-count=3"
 })
 @Testcontainers
@@ -121,6 +122,16 @@ class OutboxPublisherIntegrationTest {
 				"outbox-message-001"
 		)).isEqualTo(PUBLISHED_AT);
 		assertThat(jdbcTemplate.queryForObject(
+				"SELECT processing_started_at FROM outbox_messages WHERE id = ?",
+				Instant.class,
+				"outbox-message-001"
+		)).isNull();
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT processing_token FROM outbox_messages WHERE id = ?",
+				String.class,
+				"outbox-message-001"
+		)).isNull();
+		assertThat(jdbcTemplate.queryForObject(
 				"SELECT publish_failure_count FROM outbox_messages WHERE id = ?",
 				Integer.class,
 				"outbox-message-001"
@@ -145,12 +156,14 @@ class OutboxPublisherIntegrationTest {
 						    routing_key,
 						    status,
 						    occurred_at,
+						    processing_started_at,
+						    processing_token,
 						    published_at,
 						    created_at,
 						    publish_failure_count,
 						    last_error
 						)
-						VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)
+						VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 						""",
 				"outbox-message-001",
 				"InventoryReservationRequired",
@@ -161,6 +174,8 @@ class OutboxPublisherIntegrationTest {
 				ROUTING_KEY,
 				OutboxMessageStatus.PENDING.name(),
 				Timestamp.from(OCCURRED_AT),
+				null,
+				null,
 				null,
 				Timestamp.from(CREATED_AT),
 				0,

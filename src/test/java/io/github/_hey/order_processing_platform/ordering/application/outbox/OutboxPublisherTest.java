@@ -23,35 +23,55 @@ class OutboxPublisherTest {
 
 	private static final Instant OCCURRED_AT = Instant.parse("2026-07-27T10:00:00Z");
 	private static final Instant CREATED_AT = Instant.parse("2026-07-27T10:01:00Z");
+	private static final Instant PROCESSING_STARTED_AT = Instant.parse("2026-07-27T10:02:00Z");
+	private static final String PROCESSING_TOKEN = "processing-token-001";
 
 	@Test
-	void publishesPendingMessagesThroughProcessor() {
-		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository(List.of(
-				outboxMessage("message-001"),
-				outboxMessage("message-002")
-		));
-		CapturingOutboxMessagePublishProcessor processor = new CapturingOutboxMessagePublishProcessor();
-		OutboxPublisher outboxPublisher = new OutboxPublisher(repository, processor, 10);
+	void recoversStaleMessagesStartsProcessingAndPublishesMessagesInOrder() {
+		List<String> calls = new ArrayList<>();
+		CapturingStaleOutboxMessageRecoveryProcessor recoveryProcessor =
+				new CapturingStaleOutboxMessageRecoveryProcessor(calls);
+		CapturingOutboxMessageProcessingStartProcessor processingStartProcessor =
+				new CapturingOutboxMessageProcessingStartProcessor(calls, List.of(
+						processingOutboxMessage("message-001"),
+						processingOutboxMessage("message-002")
+				));
+		CapturingOutboxMessagePublishProcessor publishProcessor =
+				new CapturingOutboxMessagePublishProcessor(calls);
+		OutboxPublisher outboxPublisher = new OutboxPublisher(
+				recoveryProcessor,
+				processingStartProcessor,
+				publishProcessor
+		);
 
 		outboxPublisher.publishPendingMessages();
 
-		assertThat(repository.limit).isEqualTo(10);
-		assertThat(processor.processedMessages)
-				.extracting(OutboxMessage::id)
-				.containsExactly("message-001", "message-002");
+		assertThat(calls).containsExactly(
+				"recovery",
+				"processing-start",
+				"publish:message-001",
+				"publish:message-002"
+		);
 	}
 
 	@Test
 	void continuesPublishingRemainingMessagesAndThrowsFailedMessageIds() {
-		FakeOutboxMessageRepository repository = new FakeOutboxMessageRepository(List.of(
-				outboxMessage("message-001"),
-				outboxMessage("message-002"),
-				outboxMessage("message-003")
-		));
-		CapturingOutboxMessagePublishProcessor processor = new CapturingOutboxMessagePublishProcessor(
-				Set.of("message-001", "message-003")
+		List<String> calls = new ArrayList<>();
+		CapturingStaleOutboxMessageRecoveryProcessor recoveryProcessor =
+				new CapturingStaleOutboxMessageRecoveryProcessor(calls);
+		CapturingOutboxMessageProcessingStartProcessor processingStartProcessor =
+				new CapturingOutboxMessageProcessingStartProcessor(calls, List.of(
+						processingOutboxMessage("message-001"),
+						processingOutboxMessage("message-002"),
+						processingOutboxMessage("message-003")
+				));
+		CapturingOutboxMessagePublishProcessor publishProcessor =
+				new CapturingOutboxMessagePublishProcessor(calls, Set.of("message-001", "message-003"));
+		OutboxPublisher outboxPublisher = new OutboxPublisher(
+				recoveryProcessor,
+				processingStartProcessor,
+				publishProcessor
 		);
-		OutboxPublisher outboxPublisher = new OutboxPublisher(repository, processor, 10);
 
 		assertThatThrownBy(outboxPublisher::publishPendingMessages)
 				.isInstanceOf(ApplicationException.class)
@@ -59,37 +79,49 @@ class OutboxPublisherTest {
 				.hasCauseInstanceOf(ApplicationException.class)
 				.hasRootCauseMessage("publish failed");
 
-		assertThat(processor.processedMessages)
-				.extracting(OutboxMessage::id)
-				.containsExactly("message-001", "message-002", "message-003");
+		assertThat(calls).containsExactly(
+				"recovery",
+				"processing-start",
+				"publish:message-001",
+				"publish:message-002",
+				"publish:message-003"
+		);
 	}
 
 	@Test
-	void rejectsNullRepository() {
-		assertThatThrownBy(() -> new OutboxPublisher(null, new CapturingOutboxMessagePublishProcessor(), 10))
-				.isInstanceOf(ApplicationException.class)
-				.hasMessage("outboxMessageRepository is required");
-	}
-
-	@Test
-	void rejectsNullProcessor() {
-		assertThatThrownBy(() -> new OutboxPublisher(new FakeOutboxMessageRepository(List.of()), null, 10))
-				.isInstanceOf(ApplicationException.class)
-				.hasMessage("processor is required");
-	}
-
-	@Test
-	void rejectsInvalidBatchSize() {
+	void rejectsNullRecoveryProcessor() {
 		assertThatThrownBy(() -> new OutboxPublisher(
-				new FakeOutboxMessageRepository(List.of()),
-				new CapturingOutboxMessagePublishProcessor(),
-				0
+				null,
+				new CapturingOutboxMessageProcessingStartProcessor(new ArrayList<>(), List.of()),
+				new CapturingOutboxMessagePublishProcessor(new ArrayList<>())
 		))
 				.isInstanceOf(ApplicationException.class)
-				.hasMessage("batchSize must be greater than or equal to 1");
+				.hasMessage("recoveryProcessor is required");
 	}
 
-	private static OutboxMessage outboxMessage(String id) {
+	@Test
+	void rejectsNullProcessingStartProcessor() {
+		assertThatThrownBy(() -> new OutboxPublisher(
+				new CapturingStaleOutboxMessageRecoveryProcessor(new ArrayList<>()),
+				null,
+				new CapturingOutboxMessagePublishProcessor(new ArrayList<>())
+		))
+				.isInstanceOf(ApplicationException.class)
+				.hasMessage("processingStartProcessor is required");
+	}
+
+	@Test
+	void rejectsNullPublishProcessor() {
+		assertThatThrownBy(() -> new OutboxPublisher(
+				new CapturingStaleOutboxMessageRecoveryProcessor(new ArrayList<>()),
+				new CapturingOutboxMessageProcessingStartProcessor(new ArrayList<>(), List.of()),
+				null
+		))
+				.isInstanceOf(ApplicationException.class)
+				.hasMessage("publishProcessor is required");
+	}
+
+	private static OutboxMessage processingOutboxMessage(String id) {
 		return OutboxMessage.reconstruct(
 				id,
 				"InventoryReservationRequired",
@@ -98,8 +130,10 @@ class OutboxPublisherTest {
 				"{\"orderId\":\"order-001\"}",
 				"ordering.events",
 				"inventory.reservation.required",
-				OutboxMessageStatus.PENDING,
+				OutboxMessageStatus.PROCESSING,
 				OCCURRED_AT,
+				PROCESSING_STARTED_AT,
+				PROCESSING_TOKEN,
 				null,
 				CREATED_AT,
 				0,
@@ -107,42 +141,49 @@ class OutboxPublisherTest {
 		);
 	}
 
-	private static class FakeOutboxMessageRepository implements OutboxMessageRepository {
+	private static class CapturingStaleOutboxMessageRecoveryProcessor extends StaleOutboxMessageRecoveryProcessor {
 
-		private final List<OutboxMessage> pendingMessages;
-		private Integer limit;
+		private final List<String> calls;
 
-		private FakeOutboxMessageRepository(List<OutboxMessage> pendingMessages) {
-			this.pendingMessages = pendingMessages;
+		private CapturingStaleOutboxMessageRecoveryProcessor(List<String> calls) {
+			super(new NoopOutboxMessageRepository(), Clock.systemUTC(), java.time.Duration.ofMinutes(5), 10);
+			this.calls = calls;
 		}
 
 		@Override
-		public void saveAll(List<OutboxMessage> messages) {
-			throw new UnsupportedOperationException();
+		public void recover() {
+			calls.add("recovery");
+		}
+	}
+
+	private static class CapturingOutboxMessageProcessingStartProcessor extends OutboxMessageProcessingStartProcessor {
+
+		private final List<String> calls;
+		private final List<OutboxMessage> messages;
+
+		private CapturingOutboxMessageProcessingStartProcessor(List<String> calls, List<OutboxMessage> messages) {
+			super(new NoopOutboxMessageRepository(), () -> PROCESSING_TOKEN, Clock.systemUTC(), 10);
+			this.calls = calls;
+			this.messages = messages;
 		}
 
 		@Override
-		public List<OutboxMessage> findPendingMessages(int limit) {
-			this.limit = limit;
-			return pendingMessages;
-		}
-
-		@Override
-		public void save(OutboxMessage message) {
-			throw new UnsupportedOperationException();
+		public List<OutboxMessage> start() {
+			calls.add("processing-start");
+			return messages;
 		}
 	}
 
 	private static class CapturingOutboxMessagePublishProcessor extends OutboxMessagePublishProcessor {
 
+		private final List<String> calls;
 		private final Set<String> failedMessageIds;
-		private final List<OutboxMessage> processedMessages = new ArrayList<>();
 
-		private CapturingOutboxMessagePublishProcessor() {
-			this(Set.of());
+		private CapturingOutboxMessagePublishProcessor(List<String> calls) {
+			this(calls, Set.of());
 		}
 
-		private CapturingOutboxMessagePublishProcessor(Set<String> failedMessageIds) {
+		private CapturingOutboxMessagePublishProcessor(List<String> calls, Set<String> failedMessageIds) {
 			super(
 					new NoopOutboxMessageRepository(),
 					new NoopOrderInspectionRepository(),
@@ -151,12 +192,13 @@ class OutboxPublisherTest {
 					Clock.systemUTC(),
 					1
 			);
+			this.calls = calls;
 			this.failedMessageIds = new HashSet<>(failedMessageIds);
 		}
 
 		@Override
 		public void publishOne(OutboxMessage message) {
-			processedMessages.add(message);
+			calls.add("publish:" + message.id());
 			if (failedMessageIds.contains(message.id())) {
 				throw new ApplicationException("publish failed");
 			}
@@ -175,7 +217,17 @@ class OutboxPublisherTest {
 		}
 
 		@Override
+		public List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(OutboxMessage message) {
+		}
+
+		@Override
+		public boolean saveIfProcessingTokenMatches(OutboxMessage message, String expectedProcessingToken) {
+			return true;
 		}
 	}
 

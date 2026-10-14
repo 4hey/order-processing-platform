@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.lang.reflect.Method;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -11,8 +13,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessage;
+import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessageProcessingStartProcessor;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessagePublishProcessor;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxPublisher;
+import io.github._hey.order_processing_platform.ordering.application.outbox.StaleOutboxMessageRecoveryProcessor;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionIdGenerator;
 import io.github._hey.order_processing_platform.ordering.application.port.OrderInspectionRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
@@ -50,7 +54,11 @@ class OutboxPublisherSchedulerTest {
 		private int publishPendingMessagesCount;
 
 		private CapturingOutboxPublisher() {
-			super(new NoopOutboxMessageRepository(), new NoopOutboxMessagePublishProcessor(), 1);
+			super(
+					new NoopStaleOutboxMessageRecoveryProcessor(),
+					new NoopOutboxMessageProcessingStartProcessor(),
+					new NoopOutboxMessagePublishProcessor()
+			);
 		}
 
 		@Override
@@ -71,7 +79,40 @@ class OutboxPublisherSchedulerTest {
 		}
 
 		@Override
+		public List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit) {
+			return List.of();
+		}
+
+		@Override
 		public void save(OutboxMessage message) {
+		}
+
+		@Override
+		public boolean saveIfProcessingTokenMatches(OutboxMessage message, String expectedProcessingToken) {
+			return true;
+		}
+	}
+
+	private static class NoopStaleOutboxMessageRecoveryProcessor extends StaleOutboxMessageRecoveryProcessor {
+
+		private NoopStaleOutboxMessageRecoveryProcessor() {
+			super(new NoopOutboxMessageRepository(), Clock.systemUTC(), java.time.Duration.ofMinutes(5), 1);
+		}
+
+		@Override
+		public void recover() {
+		}
+	}
+
+	private static class NoopOutboxMessageProcessingStartProcessor extends OutboxMessageProcessingStartProcessor {
+
+		private NoopOutboxMessageProcessingStartProcessor() {
+			super(new NoopOutboxMessageRepository(), () -> "processing-token-001", Clock.systemUTC(), 1);
+		}
+
+		@Override
+		public List<OutboxMessage> start() {
+			return List.of();
 		}
 	}
 
