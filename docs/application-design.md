@@ -410,6 +410,11 @@ retry 後に、最新の `Order` 状態が result message を受け入れられ�
 ```java
 public interface OrderRepository {
     Optional<Order> findById(OrderId orderId);
+    List<Order> findStuckOrderCandidates(
+        Collection<OrderStatus> statuses,
+        Instant cutoff,
+        int limit
+    );
     void save(Order order);
 }
 ```
@@ -552,26 +557,28 @@ STUCK_ORDER
 
 `OrderInspectionRepository` は `Order` 集約の Repository ではない。
 これは Query Model / Inspection View を保存するための Repository である。
-`findResolvableStuckOrders` は、現在の Order 状態を確認した結果、すでに stuck 条件を満たさなくなった未解決 STUCK_ORDER を batch 取得するために使用する。
+`findResolvableStuckOrders` は、現在の `orders.status` が検出時の `order_status` と異なる未解決 STUCK_ORDER を、`detected_at` の古い順に最大 `limit` 件取得する。
+永続化実装では PostgreSQL の native query と `FOR UPDATE SKIP LOCKED` を使い、取得した `order_inspection_views` 行のロックを解決トランザクションの終了まで保持する。
+他 transaction がロック中の行は待機せずスキップし、取得件数には含めない。
 
 ### 6.9 Stuck order candidate search
 
 `OrderRepository` は、`StuckOrderDetector` が滞留候補を batch 取得するための最小限の検索 port を持つ。
 
 ```java
-public interface OrderRepository {
-    Optional<Order> findById(OrderId orderId);
-    List<Order> findStuckOrderCandidates(
-        Collection<OrderStatus> statuses,
-        Instant cutoff,
-        int limit
-    );
-    void save(Order order);
-}
+List<Order> findStuckOrderCandidates(
+    Collection<OrderStatus> statuses,
+    Instant cutoff,
+    int limit
+);
 ```
 
 Application 層の port には JPA 固有型を露出させない。
-永続化実装では、対象 status、`status_changed_at`、未解決 `STUCK_ORDER` Inspection View の不存在によって候補を検索し、`status_changed_at` の古い順に最大 `limit` 件を返す。
+永続化実装では、対象 status、`status_changed_at < cutoff`、同じ注文・現在 status に対する未解決 `STUCK_ORDER` の不存在によって候補を検索し、`status_changed_at` の古い順に最大 `limit` 件を返す。
+PostgreSQL の native query で `LIMIT :limit FOR UPDATE SKIP LOCKED` を適用し、取得した `orders` 行のロックを Inspection View 保存後の検出トランザクション終了まで保持する。
+他 transaction がロック中の行は待機せずスキップし、取得件数には含めない。
+
+Application 層の port と Infrastructure 層の Spring Data repository は、取得上限を `int limit` として受け取る。
 
 対象となる status は Application 層で管理し、検索 port に渡す。
 
@@ -1095,29 +1102,32 @@ OrderInspectionView を OUTBOX_PUBLISH_FAILED として保存
 commit
 ```
 
-### 12.7 Stuck order detection
+### 12.7 Stuck order の検出
 
 `StuckOrderDetector` は orchestration のみを担当し、transaction は持たない。
-STUCK_ORDER の resolution と新規 detection は、それぞれ別 processor の別トランザクションで実行する。
-初期実装は single instance 前提であり、Detector 間の排他制御、distributed lock、leader election、claim 機構は導入しない。
+STUCK_ORDER の解決と新規検出は、それぞれ別 processor の別トランザクションで実行する。
+各 processor は、候補検索に `FOR UPDATE SKIP LOCKED` を使用し、取得した行のロックを同じ transaction 内の保存・commit まで保持する。
+解決では `order_inspection_views` 行、検出では `orders` 行をロックする。
+複数 Detector が並行実行された場合は、ロック中の候補をスキップしてほかの候補を処理する。
 
 ```text
 StuckOrderDetector.detect()
   -> StuckOrderResolutionProcessor.resolveResolvableStuckOrders()
      BEGIN
-解決可能な STUCK_ORDER を resolution batch で検索
-resolved = true と resolved_at を保存
+     解決可能な STUCK_ORDER を解決バッチで検索・行ロック
+     resolved = true と resolved_at を保存
      COMMIT
   -> StuckOrderDetectionProcessor.recordNewStuckOrders()
      BEGIN
-未解決の STUCK_ORDER が存在しない stuck Order を detection batch で検索
-OrderInspectionView を保存
+     同じ注文・現在 status の未解決 STUCK_ORDER が存在しない stuck Order を検出バッチで検索・行ロック
+     OrderInspectionView を保存
      COMMIT
 ```
 
 StuckOrderDetector は Order の状態を変更しない。
 STUCK_ORDER は Order 状態の正本ではなく、運用者向け Inspection View である。
-そのため、Order 更新処理と StuckOrderDetector の間で厳密な同期を取る必要はない。
+Order 更新処理側に STUCK_ORDER を同期的に解決する処理は持たせない。
+ただし検出処理が取得した `orders` 行はロックされるため、その行に対する Order 更新は検出トランザクション終了まで待機し得る。
 Detector と Order 更新が並行した結果、一時的に古い未解決 STUCK_ORDER が残ることは許容し、後続の Detector 実行で現在の Order 状態を確認して resolved へ収束させる。
 
 ## 13. 外部結果の重複・矛盾・不正
@@ -1452,9 +1462,12 @@ status = AWAITING_PAYMENT_CONFIRMATION
 and status_changed_at < now - threshold
 ```
 
-初期実装は single instance 前提である。
-そのため、distributed lock、ShedLock、leader election、`FOR UPDATE` / `SKIP LOCKED`、複数 Detector 間の claim 機構は導入しない。
-multi-instance 対応は将来拡張対象とする。
+複数 Detector の並行実行では、PostgreSQL の `FOR UPDATE SKIP LOCKED` により検出・解決それぞれの候補行を分担する。
+ロック中の行は batch size に数えず、ロックされていない候補を最大 batch size 件取得する。
+取得順は、検出が `status_changed_at`、解決が `detected_at` の古い順である。
+
+Detector 全体を直列化する distributed lock、ShedLock、leader election や、Outbox のような永続的な claim status / processing token は導入しない。
+行ロックは各 processor の transaction 内に閉じ、解決と検出を別 transaction で実行する。
 
 threshold は application configuration で設定する。
 
