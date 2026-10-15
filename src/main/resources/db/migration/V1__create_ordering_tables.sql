@@ -31,6 +31,9 @@ CREATE TABLE orders (
     )
 );
 
+CREATE INDEX idx_orders_status_status_changed_at
+    ON orders (status, status_changed_at);
+
 CREATE TABLE order_lines (
     order_id VARCHAR(100) NOT NULL,
     line_no INTEGER NOT NULL,

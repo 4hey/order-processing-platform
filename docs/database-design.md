@@ -168,6 +168,18 @@ PAYMENT_FAILED
 
 状態遷移の正当性は、DB 制約ではなく `Order` 集約の振る舞いで保証する。
 
+### index
+
+StuckOrderDetector は、検出対象の `status` と `status_changed_at < :cutoff` を条件として、滞留候補を検索する。
+この検索を支援するため、初期実装では以下の複合 index を作成する。
+
+```sql
+CREATE INDEX idx_orders_status_status_changed_at
+    ON orders (status, status_changed_at);
+```
+
+先頭の `status` で検出対象の中間状態に絞り込み、`status_changed_at` で閾値以前の候補を検索する。
+
 ## 5. order_lines
 
 `order_lines` は、`Order` 集約に含まれる注文行を保存するテーブルである。
@@ -1020,28 +1032,75 @@ order_inspection_views に OUTBOX_PUBLISH_FAILED を保存
 commit
 ```
 
-### 10.6 Stuck order detection
+### 10.6 Stuck order の検出
 
 StuckOrderDetector は orchestration のみを担当し、トランザクションは持たない。
-STUCK_ORDER の resolution と新規 detection は、それぞれ別 processor の別トランザクションで実行する。
-初期実装は single instance 前提であり、distributed lock、ShedLock、leader election、`FOR UPDATE` / `SKIP LOCKED`、claim 機構は導入しない。
-multi-instance 時の Detector 重複実行制御は将来拡張対象とする。
+STUCK_ORDER の解決と新規検出は、それぞれ別 processor の別トランザクションで実行する。
+両 processor の候補検索には PostgreSQL の native query と `FOR UPDATE SKIP LOCKED` を使用する。
+解決は `order_inspection_views` 行、検出は `orders` 行をロックし、それぞれ同じ transaction 内で保存・commit するまで保持する。
+複数 Detector が並行実行された場合、他 transaction がロック中の候補は待機せずスキップする。
+ロック中の行は `limit` 件に数えず、ロックされていない候補を最大 `limit` 件取得する。
+
+解決候補は、現在の `orders.status` が検出時の `order_status` と異なる未解決 STUCK_ORDER を、`detected_at` の古い順に取得する。
+
+```sql
+SELECT i.*
+FROM order_inspection_views i
+WHERE i.issue_type = 'STUCK_ORDER'
+  AND i.resolved = false
+  AND EXISTS (
+      SELECT 1
+      FROM orders o
+      WHERE o.order_id = i.order_id
+        AND o.status <> i.order_status
+  )
+ORDER BY i.detected_at ASC
+LIMIT :limit
+FOR UPDATE SKIP LOCKED;
+```
+
+検出候補は、対象の中間状態に `cutoff` より前から留まり、同じ注文・現在 status の未解決 STUCK_ORDER が存在しない Order を、`status_changed_at` の古い順に取得する。
+`statuses` には `AWAITING_INVENTORY_RESERVATION` と `AWAITING_PAYMENT_CONFIRMATION` を渡す。
+
+```sql
+SELECT o.*
+FROM orders o
+WHERE o.status IN (:statuses)
+  AND o.status_changed_at < :cutoff
+  AND NOT EXISTS (
+      SELECT 1
+      FROM order_inspection_views i
+      WHERE i.order_id = o.order_id
+        AND i.order_status = o.status
+        AND i.issue_type = 'STUCK_ORDER'
+        AND i.resolved = false
+  )
+ORDER BY o.status_changed_at ASC
+LIMIT :limit
+FOR UPDATE SKIP LOCKED;
+```
+
+この検索には、`orders (status, status_changed_at)` の複合 index を使用する。
+
+Detector 全体を直列化する distributed lock、ShedLock、leader election や、Outbox のような永続的な claim status / processing token は導入しない。
+FOR UPDATE SKIP LOCKED により通常の重複処理を防止し、未解決 issue の partial unique index は database-level invariant として維持する。
 
 ```text
 StuckOrderDetector.detect()
   -> StuckOrderResolutionProcessor
      BEGIN
-     解決可能な STUCK_ORDER を検索
+     解決可能な STUCK_ORDER を検索・order_inspection_views 行をロック
      resolved = true と resolved_at を保存
      COMMIT
   -> StuckOrderDetectionProcessor
      BEGIN
-     未解決の STUCK_ORDER が存在しない stuck Order を検索
+     同じ注文・現在 status の未解決 STUCK_ORDER が存在しない stuck Order を検索・orders 行をロック
      order_inspection_views に STUCK_ORDER を保存
      COMMIT
 ```
 
 StuckOrderDetector は Order の状態を変更しない。
+ただし検出処理が取得した `orders` 行はロックされるため、その行に対する Order 更新は検出トランザクション終了まで待機し得る。
 STUCK_ORDER は結果整合性で扱い、Order 更新処理側に STUCK_ORDER 解決処理を追加しない。
 
 ## 11. 初期実装で扱わないこと

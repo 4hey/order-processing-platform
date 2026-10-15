@@ -3,7 +3,6 @@ package io.github._hey.order_processing_platform.ordering.infrastructure.persist
 import java.util.List;
 import java.util.Objects;
 
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
 import io.github._hey.order_processing_platform.ordering.application.inspection.OrderInspectionView;
@@ -37,7 +36,7 @@ public class JpaOrderInspectionRepository implements OrderInspectionRepository {
 
 	@Override
 	public List<OrderInspectionView> findResolvableStuckOrders(int limit) {
-		return repository.findResolvableStuckOrders(PageRequest.of(0, limit))
+		return repository.findResolvableStuckOrders(limit)
 				.stream()
 				.map(OrderInspectionViewEntity::toInspectionView)
 				.toList();

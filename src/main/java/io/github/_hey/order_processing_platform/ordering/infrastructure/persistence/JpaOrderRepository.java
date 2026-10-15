@@ -5,7 +5,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
 import io.github._hey.order_processing_platform.ordering.application.port.OrderRepository;
@@ -39,7 +38,7 @@ public class JpaOrderRepository implements OrderRepository {
 								.map(OrderStatus::name)
 								.toList(),
 						cutoff,
-						PageRequest.of(0, limit)
+						limit
 				)
 				.stream()
 				.map(OrderEntity::toDomain)

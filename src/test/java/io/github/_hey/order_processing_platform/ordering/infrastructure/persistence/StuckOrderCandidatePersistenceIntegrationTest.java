@@ -5,6 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,7 +18,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -51,6 +58,9 @@ class StuckOrderCandidatePersistenceIntegrationTest {
 
 	@Autowired
 	private EntityManager entityManager;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
 
 	@DynamicPropertySource
 	static void registerDataSourceProperties(DynamicPropertyRegistry registry) {
@@ -99,6 +109,20 @@ class StuckOrderCandidatePersistenceIntegrationTest {
 		assertThat(candidates)
 				.extracting(order -> order.statusChangedAt())
 				.containsExactly(CUTOFF.minusSeconds(50), CUTOFF.minusSeconds(30));
+	}
+
+	@Test
+	void skipsLockedStuckOrderCandidateRowsAndDoesNotConsumeThemInLimit() throws Exception {
+		insertOrder("order-001", "AWAITING_PAYMENT_CONFIRMATION", CUTOFF.minusSeconds(50), null, null);
+		insertOrder("order-002", "AWAITING_INVENTORY_RESERVATION", CUTOFF.minusSeconds(40), null, null);
+		insertOrder("order-003", "AWAITING_PAYMENT_CONFIRMATION", CUTOFF.minusSeconds(30), null, null);
+
+		List<String> orderIds = findIdsWhileFirstRowIsLocked(
+				() -> findStuckOrderCandidateIds(1),
+				() -> findStuckOrderCandidateIds(2)
+		);
+
+		assertThat(orderIds).containsExactly("order-002", "order-003");
 	}
 
 	@Test
@@ -235,6 +259,44 @@ class StuckOrderCandidatePersistenceIntegrationTest {
 		assertThat(resolvableViews)
 				.extracting(OrderInspectionView::id)
 				.containsExactly("inspection-001", "inspection-002");
+	}
+
+	@Test
+	void skipsLockedResolvableStuckOrderRowsAndDoesNotConsumeThemInLimit() throws Exception {
+		insertOrder("order-001", "CONFIRMED", CUTOFF.minusSeconds(50), CUTOFF.minusSeconds(50), null);
+		insertOrder("order-002", "CANCELLED", CUTOFF.minusSeconds(40), null, CUTOFF.minusSeconds(40));
+		insertOrder("order-003", "CONFIRMED", CUTOFF.minusSeconds(30), CUTOFF.minusSeconds(30), null);
+		insertInspectionView(
+				"inspection-001",
+				"order-001",
+				"AWAITING_PAYMENT_CONFIRMATION",
+				IssueType.STUCK_ORDER.name(),
+				false,
+				CUTOFF.minusSeconds(30)
+		);
+		insertInspectionView(
+				"inspection-002",
+				"order-002",
+				"AWAITING_INVENTORY_RESERVATION",
+				IssueType.STUCK_ORDER.name(),
+				false,
+				CUTOFF.minusSeconds(20)
+		);
+		insertInspectionView(
+				"inspection-003",
+				"order-003",
+				"AWAITING_PAYMENT_CONFIRMATION",
+				IssueType.STUCK_ORDER.name(),
+				false,
+				CUTOFF.minusSeconds(10)
+		);
+
+		List<String> inspectionIds = findIdsWhileFirstRowIsLocked(
+				() -> findResolvableStuckOrderIds(1),
+				() -> findResolvableStuckOrderIds(2)
+		);
+
+		assertThat(inspectionIds).containsExactly("inspection-002", "inspection-003");
 	}
 
 	@Test
@@ -394,5 +456,74 @@ class StuckOrderCandidatePersistenceIntegrationTest {
 				false,
 				null
 		);
+	}
+
+	private List<String> findIdsWhileFirstRowIsLocked(
+			Query lockingQuery,
+			Query concurrentQuery
+	) throws Exception {
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+		CountDownLatch locked = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+
+		try {
+			Future<List<String>> lockingFuture = executor.submit(() -> transaction.execute(status -> {
+				List<String> ids = lockingQuery.findIds();
+				locked.countDown();
+				await(release);
+				return ids;
+			}));
+			assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+
+			Future<List<String>> concurrentFuture = executor.submit(() -> transaction.execute(status ->
+					concurrentQuery.findIds()));
+			List<String> ids = concurrentFuture.get(2, TimeUnit.SECONDS);
+
+			release.countDown();
+			lockingFuture.get(5, TimeUnit.SECONDS);
+			return ids;
+		} finally {
+			release.countDown();
+			executor.shutdownNow();
+		}
+	}
+
+	private List<String> findStuckOrderCandidateIds(int limit) {
+		return orderRepository.findStuckOrderCandidates(
+						List.of(
+								OrderStatus.AWAITING_INVENTORY_RESERVATION,
+								OrderStatus.AWAITING_PAYMENT_CONFIRMATION
+						),
+						CUTOFF,
+						limit
+				)
+				.stream()
+				.map(order -> order.orderId().value())
+				.toList();
+	}
+
+	private List<String> findResolvableStuckOrderIds(int limit) {
+		return orderInspectionRepository.findResolvableStuckOrders(limit)
+				.stream()
+				.map(OrderInspectionView::id)
+				.toList();
+	}
+
+	private static void await(CountDownLatch latch) {
+		try {
+			if (!latch.await(5, TimeUnit.SECONDS)) {
+				throw new AssertionError("timed out waiting for latch");
+			}
+		} catch (InterruptedException exception) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError("interrupted while waiting for latch", exception);
+		}
+	}
+
+	@FunctionalInterface
+	private interface Query {
+
+		List<String> findIds();
 	}
 }
