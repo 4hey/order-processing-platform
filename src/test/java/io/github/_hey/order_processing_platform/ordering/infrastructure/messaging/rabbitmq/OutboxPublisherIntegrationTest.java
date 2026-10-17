@@ -11,7 +11,6 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
-import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.core.Queue;
@@ -20,6 +19,7 @@ import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -35,6 +35,7 @@ import org.testcontainers.utility.DockerImageName;
 
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxMessageStatus;
 import io.github._hey.order_processing_platform.ordering.application.outbox.OutboxPublisher;
+import io.github._hey.order_processing_platform.ordering.application.outbox.OrderingPublishedTopology;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = {
@@ -45,7 +46,6 @@ import tools.jackson.databind.ObjectMapper;
 @Testcontainers
 class OutboxPublisherIntegrationTest {
 
-	private static final String EXCHANGE_NAME = "ordering.events";
 	private static final String QUEUE_NAME = "inventory.reservation.required.queue";
 	private static final String ROUTING_KEY = "inventory.reservation.required";
 	private static final Instant OCCURRED_AT = Instant.parse("2026-07-27T10:00:00Z");
@@ -170,7 +170,7 @@ class OutboxPublisherIntegrationTest {
 				"Order",
 				"order-001",
 				PAYLOAD,
-				EXCHANGE_NAME,
+				OrderingPublishedTopology.EXCHANGE,
 				ROUTING_KEY,
 				OutboxMessageStatus.PENDING.name(),
 				Timestamp.from(OCCURRED_AT),
@@ -193,8 +193,18 @@ class OutboxPublisherIntegrationTest {
 		}
 
 		@Bean
-		RabbitAdmin rabbitAdmin(ConnectionFactory connectionFactory) {
-			return new RabbitAdmin(connectionFactory);
+		RabbitAdmin rabbitAdmin(
+				ConnectionFactory connectionFactory,
+				@Qualifier("orderingEventsExchange") TopicExchange exchange,
+				@Qualifier("inventoryReservationRequiredQueue") Queue queue,
+				@Qualifier("inventoryReservationRequiredBinding") Binding binding
+		) {
+			RabbitAdmin rabbitAdmin = new RabbitAdmin(connectionFactory);
+			rabbitAdmin.setExplicitDeclarationsOnly(true);
+			exchange.setAdminsThatShouldDeclare(rabbitAdmin);
+			queue.setAdminsThatShouldDeclare(rabbitAdmin);
+			binding.setAdminsThatShouldDeclare(rabbitAdmin);
+			return rabbitAdmin;
 		}
 
 		@Bean
@@ -203,18 +213,14 @@ class OutboxPublisherIntegrationTest {
 		}
 
 		@Bean
-		TopicExchange orderingEventsExchange() {
-			return new TopicExchange(EXCHANGE_NAME, false, true);
-		}
-
-		@Bean
-		Binding inventoryReservationRequiredBinding(
-				Queue inventoryReservationRequiredQueue,
-				TopicExchange orderingEventsExchange
-		) {
-			return BindingBuilder.bind(inventoryReservationRequiredQueue)
-					.to(orderingEventsExchange)
-					.with(ROUTING_KEY);
+		Binding inventoryReservationRequiredBinding(Queue inventoryReservationRequiredQueue) {
+			return new Binding(
+					inventoryReservationRequiredQueue.getName(),
+					Binding.DestinationType.QUEUE,
+					OrderingPublishedTopology.EXCHANGE,
+					ROUTING_KEY,
+					null
+			);
 		}
 	}
 }

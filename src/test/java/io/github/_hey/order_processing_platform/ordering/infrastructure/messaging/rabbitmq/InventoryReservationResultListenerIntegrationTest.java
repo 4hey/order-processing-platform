@@ -11,7 +11,6 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
-import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.MessageProperties;
@@ -21,6 +20,7 @@ import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -45,7 +45,6 @@ import io.github._hey.order_processing_platform.ordering.application.outbox.Outb
 class InventoryReservationResultListenerIntegrationTest {
 
 	private static final String QUEUE_NAME = "inventory.reservation.results.integration.queue";
-	private static final String EXCHANGE_NAME = "inventory.reservation.results.integration.exchange";
 	private static final Instant CREATED_AT = Instant.parse("2026-07-27T10:00:00Z");
 	private static final Instant RESULT_AT = Instant.parse("2026-07-27T10:01:00Z");
 	private static final Instant DETECTED_AT = Instant.parse("2026-07-27T10:02:00Z");
@@ -95,7 +94,7 @@ class InventoryReservationResultListenerIntegrationTest {
 		insertAwaitingInventoryOrder("order-001");
 
 		sendInventoryResult(
-				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"inventory-result-001","orderId":"order-001","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
@@ -127,7 +126,7 @@ class InventoryReservationResultListenerIntegrationTest {
 		insertAwaitingInventoryOrder("order-002");
 
 		sendInventoryResult(
-				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.FAILED_ROUTING_KEY,
 				"""
 						{"messageId":"inventory-result-002","orderId":"order-002","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
@@ -169,7 +168,7 @@ class InventoryReservationResultListenerIntegrationTest {
 		insertCancelledOrder("order-002");
 
 		sendInventoryResult(
-				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"inventory-result-002","orderId":"order-002","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
@@ -194,7 +193,7 @@ class InventoryReservationResultListenerIntegrationTest {
 	@Test
 	void recordsInvalidMessageWhenPayloadHasMessageIdButCannotBeProcessed() {
 		sendInventoryResult(
-				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.FAILED_ROUTING_KEY,
 				"""
 						{"messageId":"inventory-result-003","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
@@ -222,7 +221,7 @@ class InventoryReservationResultListenerIntegrationTest {
 				.setContentEncoding(StandardCharsets.UTF_8.name())
 				.setMessageId(routingKey + "-amqp-message")
 				.build();
-		rabbitTemplate.send(EXCHANGE_NAME, routingKey, message);
+		rabbitTemplate.send(InventoryReservationResultConsumerTopology.EXCHANGE, routingKey, message);
 	}
 
 	private void insertAwaitingInventoryOrder(String orderId) {
@@ -284,22 +283,6 @@ class InventoryReservationResultListenerIntegrationTest {
 		);
 	}
 
-	private String issueType(String messageId) {
-		return jdbcTemplate.queryForObject(
-				"SELECT issue_type FROM order_inspection_views WHERE message_id = ?",
-				String.class,
-				messageId
-		);
-	}
-
-	private String issueReason(String messageId) {
-		return jdbcTemplate.queryForObject(
-				"SELECT issue_reason FROM order_inspection_views WHERE message_id = ?",
-				String.class,
-				messageId
-		);
-	}
-
 	private int count(String tableName) {
 		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + tableName, Integer.class);
 	}
@@ -337,38 +320,25 @@ class InventoryReservationResultListenerIntegrationTest {
 	static class InventoryReservationResultListenerIntegrationTestConfiguration {
 
 		@Bean
-		Queue inventoryReservationResultQueue() {
-			return new Queue(QUEUE_NAME, false, false, true);
+		TopicExchange inventoryEventsTestExchange() {
+			return new TopicExchange(InventoryReservationResultConsumerTopology.EXCHANGE, true, false);
 		}
 
 		@Bean
-		TopicExchange inventoryReservationResultExchange() {
-			return new TopicExchange(EXCHANGE_NAME, false, true);
-		}
-
-		@Bean
-		Binding inventoryReservationSucceededBinding(
-				Queue inventoryReservationResultQueue,
-				TopicExchange inventoryReservationResultExchange
+		RabbitAdmin rabbitAdmin(
+				ConnectionFactory connectionFactory,
+				@Qualifier("inventoryEventsTestExchange") TopicExchange exchange,
+				@Qualifier("inventoryReservationResultQueue") Queue queue,
+				@Qualifier("inventoryReservationSucceededBinding") Binding succeededBinding,
+				@Qualifier("inventoryReservationFailedBinding") Binding failedBinding
 		) {
-			return BindingBuilder.bind(inventoryReservationResultQueue)
-					.to(inventoryReservationResultExchange)
-					.with(InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY);
-		}
-
-		@Bean
-		Binding inventoryReservationFailedBinding(
-				Queue inventoryReservationResultQueue,
-				TopicExchange inventoryReservationResultExchange
-		) {
-			return BindingBuilder.bind(inventoryReservationResultQueue)
-					.to(inventoryReservationResultExchange)
-					.with(InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY);
-		}
-
-		@Bean
-		RabbitAdmin rabbitAdmin(ConnectionFactory connectionFactory) {
-			return new RabbitAdmin(connectionFactory);
+			RabbitAdmin rabbitAdmin = new RabbitAdmin(connectionFactory);
+			rabbitAdmin.setExplicitDeclarationsOnly(true);
+			exchange.setAdminsThatShouldDeclare(rabbitAdmin);
+			queue.setAdminsThatShouldDeclare(rabbitAdmin);
+			succeededBinding.setAdminsThatShouldDeclare(rabbitAdmin);
+			failedBinding.setAdminsThatShouldDeclare(rabbitAdmin);
+			return rabbitAdmin;
 		}
 
 		@Bean

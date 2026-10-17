@@ -24,7 +24,7 @@ class PaymentConfirmationResultPayloadConverterTest {
 		PaymentConfirmationResultPayloadConverter converter = converter();
 
 		PaymentConfirmationResultCommand command = converter.convert(message(
-				PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","orderId":"order-001","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -43,7 +43,7 @@ class PaymentConfirmationResultPayloadConverterTest {
 		PaymentConfirmationResultPayloadConverter converter = converter();
 
 		PaymentConfirmationResultCommand command = converter.convert(message(
-				PaymentConfirmationResultPayloadConverter.FAILED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.FAILED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","orderId":"order-001","failureReason":"DECLINED","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -62,7 +62,7 @@ class PaymentConfirmationResultPayloadConverterTest {
 		PaymentConfirmationResultPayloadConverter converter = converter();
 
 		PaymentConfirmationResultCommand command = converter.convert(message(
-				PaymentConfirmationResultPayloadConverter.FAILED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.FAILED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","orderId":"order-001","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -100,7 +100,7 @@ class PaymentConfirmationResultPayloadConverterTest {
 		PaymentConfirmationResultPayloadConverter converter = converter();
 
 		PaymentConfirmationResultCommand command = converter.convert(message(
-				PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -118,7 +118,7 @@ class PaymentConfirmationResultPayloadConverterTest {
 		PaymentConfirmationResultPayloadConverter converter = converter();
 
 		PaymentConfirmationResultCommand command = converter.convert(message(
-				PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","orderId":"order-001","occurredAt":"not-instant"}\
 						"""
@@ -134,7 +134,7 @@ class PaymentConfirmationResultPayloadConverterTest {
 		PaymentConfirmationResultPayloadConverter converter = converter();
 
 		assertThatThrownBy(() -> converter.convert(message(
-				PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"orderId":"order-001","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -148,7 +148,7 @@ class PaymentConfirmationResultPayloadConverterTest {
 		PaymentConfirmationResultPayloadConverter converter = converter();
 
 		assertThatThrownBy(() -> converter.convert(message(
-				PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"{"
 		)))
 				.isInstanceOf(PaymentConfirmationResultPayloadConversionException.class)
@@ -160,7 +160,7 @@ class PaymentConfirmationResultPayloadConverterTest {
 		PaymentConfirmationResultPayloadConverter converter = converter();
 
 		assertThatThrownBy(() -> converter.convert(message(
-				PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"null"
 		)))
 				.isInstanceOf(PaymentConfirmationResultPayloadConversionException.class)

@@ -791,14 +791,76 @@ Simulator module
   -> Ordering Application Service
 ```
 
-初期実装では、Ordering Context が発生させる外部配送対象イベントを単一の topic exchange で扱う。
+初期実装では、publisher ごとに topic exchange を分ける。
+
+Ordering Context が publish する外部配送対象イベントは、Ordering Context が所有する次の exchange に publish する。
 
 ```text
 ordering.events
 ```
 
-queue への振り分けは、routing key と binding により行う。
-複数 exchange の使い分けは初期実装では行わない。
+Ordering Context が `ordering.events` に publish する代表的な routing key は以下である。
+
+```text
+inventory.reservation.required
+payment.confirmation.required
+order.confirmed
+order.cancelled
+```
+
+Inventory Simulator が商品確保結果を publish する場合は、Inventory 側が所有する次の exchange を使用する。
+
+```text
+inventory.events
+```
+
+代表的な routing key は以下である。
+
+```text
+inventory.reservation.succeeded
+inventory.reservation.failed
+```
+
+Payment Simulator が支払い確認結果を publish する場合は、Payment 側が所有する次の exchange を使用する。
+
+```text
+payment.events
+```
+
+代表的な routing key は以下である。
+
+```text
+payment.confirmation.succeeded
+payment.confirmation.failed
+```
+
+RabbitMQ topology の ownership は以下とする。
+
+```text
+Exchange
+  -> Publisher が所有し、宣言する
+
+Queue
+  -> Consumer が所有し、宣言する
+
+Binding
+  -> Consumer が所有し、宣言する
+```
+
+Ordering Context は publisher として、durable な `ordering.events` を宣言する。
+
+Ordering Context は consumer として、次の durable queue と binding を宣言する。
+
+- `ordering.inventory-reservation-results.queue` を `inventory.events` の `inventory.reservation.succeeded` / `inventory.reservation.failed` に binding する
+- `ordering.payment-confirmation-results.queue` を `payment.events` の `payment.confirmation.succeeded` / `payment.confirmation.failed` に binding する
+
+`inventory.events` は Inventory 側の publisher が所有し、`payment.events` は Payment 側の publisher が所有する。
+そのため、Ordering Context はこれらの exchange 名を consumer 側 topology として参照するが、exchange 自体は宣言しない。
+
+Topology の定義値は各 module の境界内に持つ。
+同じ exchange 名や routing key が publisher 側と consumer 側の双方に必要な場合でも、別 module の Java 定義クラスを共有しない。
+
+例えば `inventory.reservation.succeeded` は、Inventory 側では publish contract として定義し、Ordering 側では consume contract として独立して定義する。
 
 ## 10. RabbitMQ Listener
 
