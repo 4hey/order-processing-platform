@@ -33,3 +33,12 @@ ordering:
       listener:
         enabled: true
       queue: ordering.payment-confirmation-results.queue
+
+inventory:
+  simulator:
+    unavailable-product-ids: []
+    rabbitmq:
+      inventory-reservation-required:
+        listener:
+          enabled: true
+        queue: inventory.inventory-reservation-required.queue
