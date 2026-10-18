@@ -18,9 +18,6 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 public class InventoryReservationResultPayloadConverter {
 
-	static final String SUCCEEDED_ROUTING_KEY = "inventory.reservation.succeeded";
-	static final String FAILED_ROUTING_KEY = "inventory.reservation.failed";
-
 	private final ObjectMapper objectMapper;
 
 	public InventoryReservationResultPayloadConverter(ObjectMapper objectMapper) {
@@ -87,10 +84,10 @@ public class InventoryReservationResultPayloadConverter {
 	}
 
 	private static String messageType(String routingKey) {
-		if (SUCCEEDED_ROUTING_KEY.equals(routingKey)) {
+		if (InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY.equals(routingKey)) {
 			return InventoryReservationSucceeded.MESSAGE_TYPE;
 		}
-		if (FAILED_ROUTING_KEY.equals(routingKey)) {
+		if (InventoryReservationResultConsumerTopology.FAILED_ROUTING_KEY.equals(routingKey)) {
 			return InventoryReservationFailed.MESSAGE_TYPE;
 		}
 		return null;

@@ -1,4 +1,4 @@
-package io.github._hey.order_processing_platform.ordering.infrastructure.config;
+package io.github._hey.order_processing_platform.config;
 
 import java.time.Clock;
 
@@ -6,9 +6,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-@Configuration
+@Configuration(proxyBeanMethods = false)
 @EnableScheduling
-public class OrderingInfrastructureConfiguration {
+public class CommonInfrastructureConfiguration {
 
 	@Bean
 	public Clock clock() {

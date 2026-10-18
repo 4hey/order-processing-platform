@@ -310,7 +310,8 @@ PaymentConfirmationFailed
 
 在庫解放や顧客通知は、`Order` 集約から直接要求しない。
 
-`OrderCancelled` を RabbitMQ に publish し、Inventory / Notification 側の listener がそれぞれ後続処理を判断する。
+`OrderCancelled` を RabbitMQ に publish し、Notification Simulator が後続処理を判断する。
+将来、Inventory module に在庫予約状態と在庫解放処理を導入する場合は、Inventory 側も `OrderCancelled` を購読して補償処理を判断する。
 
 ### 5.4 Result Handler
 
@@ -791,14 +792,81 @@ Simulator module
   -> Ordering Application Service
 ```
 
-初期実装では、Ordering Context が発生させる外部配送対象イベントを単一の topic exchange で扱う。
+初期実装では、publisher ごとに topic exchange を分ける。
+
+Ordering Context が publish する外部配送対象イベントは、Ordering Context が所有する次の exchange に publish する。
 
 ```text
 ordering.events
 ```
 
-queue への振り分けは、routing key と binding により行う。
-複数 exchange の使い分けは初期実装では行わない。
+Ordering Context が `ordering.events` に publish する代表的な routing key は以下である。
+
+```text
+inventory.reservation.required
+payment.confirmation.required
+order.confirmed
+order.cancelled
+```
+
+Inventory Simulator が商品確保結果を publish する場合は、Inventory 側が所有する次の exchange を使用する。
+
+```text
+inventory.events
+```
+
+代表的な routing key は以下である。
+
+```text
+inventory.reservation.succeeded
+inventory.reservation.failed
+```
+
+Payment Simulator が支払い確認結果を publish する場合は、Payment 側が所有する次の exchange を使用する。
+
+```text
+payment.events
+```
+
+代表的な routing key は以下である。
+
+```text
+payment.confirmation.succeeded
+payment.confirmation.failed
+```
+
+RabbitMQ topology の ownership は以下とする。
+
+```text
+Exchange
+  -> Publisher が所有し、宣言する
+
+Queue
+  -> Consumer が所有し、宣言する
+
+Binding
+  -> Consumer が所有し、宣言する
+```
+
+Ordering Context は publisher として、durable な `ordering.events` を宣言する。
+
+Inventory Simulator は consumer として、durable な `inventory.inventory-reservation-required.queue` を宣言し、`ordering.events` の `inventory.reservation.required` に binding する。
+`ordering.events` は Ordering Context が所有するため、Inventory Simulator は exchange 名を参照するだけで宣言しない。
+
+Inventory Simulator は publisher として、durable な `inventory.events` を宣言する。
+
+Ordering Context は consumer として、次の durable queue と binding を宣言する。
+
+- `ordering.inventory-reservation-results.queue` を `inventory.events` の `inventory.reservation.succeeded` / `inventory.reservation.failed` に binding する
+- `ordering.payment-confirmation-results.queue` を `payment.events` の `payment.confirmation.succeeded` / `payment.confirmation.failed` に binding する
+
+`inventory.events` は Inventory 側の publisher が所有し、`payment.events` は Payment 側の publisher が所有する。
+そのため、Ordering Context はこれらの exchange 名を consumer 側 topology として参照するが、exchange 自体は宣言しない。
+
+Topology の定義値は各 module の境界内に持つ。
+同じ exchange 名や routing key が publisher 側と consumer 側の双方に必要な場合でも、別 module の Java 定義クラスを共有しない。
+
+例えば `inventory.reservation.succeeded` は、Inventory 側では publish contract として定義し、Ordering 側では consume contract として独立して定義する。
 
 ## 10. RabbitMQ Listener
 
@@ -1256,21 +1324,10 @@ OrderCancelled
   -> Notification Simulator
 ```
 
-また、`OrderCancelled.cancellationReason == PAYMENT_FAILED` の場合、Inventory Simulator は確保済み商品の解放をシミュレートする。
+Inventory Simulator は在庫予約状態を永続化しないため、`OrderCancelled` を受信して在庫を解放する処理は実装しない。
 
-```text
-OrderCancelled(reason = PAYMENT_FAILED)
-  -> RabbitMQ
-  -> Inventory Simulator
-  -> reserved items release
-```
-
-`OrderCancelled.cancellationReason == INVENTORY_SHORTAGE` の場合、商品確保が完了していないため、在庫解放は不要である。
-
-商品解放成功・商品解放失敗は、`Order` 集約の状態を変更しない。
-
-初期実装では、Notification Simulator と Inventory release simulator は後続処理失敗イベントを publish しない。
-そのため、顧客通知失敗や確保済み商品解放失敗を `FOLLOW_UP_PROCESS_FAILED` として記録する処理は実装しない。
+初期実装では、Notification Simulator は後続処理失敗イベントを publish しない。
+そのため、顧客通知失敗を `FOLLOW_UP_PROCESS_FAILED` として記録する処理は実装しない。
 
 ### 14.3 FOLLOW_UP_PROCESS_FAILED の扱い
 
@@ -1280,11 +1337,11 @@ OrderCancelled(reason = PAYMENT_FAILED)
 
 - `OrderConfirmed` を受信した後の顧客通知失敗
 - `OrderCancelled` を受信した後の顧客通知失敗
-- `OrderCancelled(reason = PAYMENT_FAILED)` を受信した後の確保済み商品解放失敗
+- 将来、Inventory module に在庫予約状態と在庫解放処理を導入した場合の、確保済み商品解放失敗
 
 これらの失敗は、Ordering Context が直接判定するものではない。
 
-Notification module や Inventory module など、後続処理を担当する module / BC が失敗を検知し、失敗イベントを publish することで Inspection View に反映される。
+Notification module や Inventory module など、後続処理を担当する module / BC が失敗を検知し、失敗イベントを publish することで Inspection View に反映する。
 
 例:
 
@@ -1297,6 +1354,8 @@ OrderConfirmed
   -> FOLLOW_UP_PROCESS_FAILED
 ```
 
+将来、Inventory module に在庫予約状態と在庫解放処理を導入する場合は、以下のような拡張が可能である。
+
 ```text
 OrderCancelled(reason = PAYMENT_FAILED)
   -> Inventory module
@@ -1306,8 +1365,11 @@ OrderCancelled(reason = PAYMENT_FAILED)
   -> FOLLOW_UP_PROCESS_FAILED
 ```
 
-初期実装では、`FOLLOW_UP_PROCESS_FAILED` は設計上の issue type として定義するが、失敗イベントの publish / consume は実装しない。
-これは将来拡張対象とする。
+初期実装の Inventory Simulator は在庫予約状態を保持せず、在庫解放処理も実装しない。
+そのため、初期実装では `ReservedItemsReleaseFailed` は発生しない。
+
+また、初期実装では `FOLLOW_UP_PROCESS_FAILED` は設計上の issue type として定義するが、後続処理失敗イベントの publish / consume は実装しない。
+`FOLLOW_UP_PROCESS_FAILED` の検出は将来拡張対象とする。
 
 重要な点として、Notification module や Inventory module が Ordering Context の `order_inspection_views` を直接更新する設計にはしない。
 同一 Spring Boot アプリケーション内のモジュラモノリスであっても、境界間連携は message を介して行う。
@@ -1515,6 +1577,18 @@ Ordering Context は simulator module の具象処理を直接呼び出さない
 
 Inventory simulator は、`InventoryReservationRequired` を受信し、在庫確保成功または在庫確保失敗を表す result message を publish する。
 
+在庫判定には `inventory.simulator.unavailable-product-ids` の設定値を使用する。
+要求に含まれる商品のうち 1 件でも設定値に含まれる場合は `inventory.reservation.failed`、1 件も含まれない場合は `inventory.reservation.succeeded` へ publish する。
+
+結果 message の `messageId` は、要求 message の `messageId` から次の形式で生成する。
+
+```text
+inventory-reservation-result:<requestMessageId>
+```
+
+同じ要求が再配送された場合は同じ `messageId` の結果を再度 publish する。
+Inventory Simulator には database persistence、Inbox、Outbox、重複排除を持たせない。
+
 Payment simulator は、`PaymentConfirmationRequired` を受信し、支払い確認成功または支払い確認失敗を表す result message を publish する。
 
 在庫確保失敗と支払い確認失敗は、Ordering Context の業務状態に影響する。
@@ -1522,10 +1596,10 @@ Payment simulator は、`PaymentConfirmationRequired` を受信し、支払い�
 
 Notification simulator は、`OrderConfirmed` または `OrderCancelled` を受信し、顧客通知処理をシミュレートする。
 
-Inventory release simulator は、`OrderCancelled.cancellationReason == PAYMENT_FAILED` の場合に、確保済み商品の解放をシミュレートする。
+Inventory Simulator は在庫予約状態を永続化しないため、`OrderCancelled` を受信して在庫を解放する処理は実装しない。
 
-初期実装では、Notification simulator と Inventory release simulator は成功扱いで処理する。
-これらの simulator は、`NotificationFailed` や `ReservedItemsReleaseFailed` のような後続処理失敗イベントを publish しない。
+初期実装では、Notification simulator は成功扱いで処理する。
+Notification simulator は、`NotificationFailed` のような後続処理失敗イベントを publish しない。
 
 そのため、`FOLLOW_UP_PROCESS_FAILED` は issue type として定義するが、初期実装では発生しない。
 
@@ -1653,7 +1727,7 @@ Application 層以降は、以下の順で実装する。
 14. `OutboxProcessingTokenGenerator`, OutboxPublisher, OutboxMessageProcessingStartProcessor, OutboxMessagePublishProcessor, StaleOutboxMessageRecoveryProcessor の実装
 15. RabbitMQ publish / listener 実装
 16. Inventory / Payment simulator 実装
-17. Notification / Inventory release simulator 実装
+17. Notification simulator 実装
 18. 冪等性・重複メッセージのテスト
 19. 楽観ロック競合時の retry テスト
 20. `OrderInspectionView`, `OrderInspectionRepository` の実装
@@ -1695,6 +1769,6 @@ Application 層以降は、以下の順で実装する。
 - Inspection View には `retryable` を持たせず、運用者向けの `suggestedAction` を持たせる
 - 通知結果や商品解放結果は Order 集約に含めない
 - `FOLLOW_UP_PROCESS_FAILED` は設計上の分類として残すが、初期実装では将来拡張対象とする
-- 初期実装では Notification / Inventory release simulator は後続処理失敗イベントを publish しない
+- 初期実装では Notification simulator は後続処理失敗イベントを publish しない
 - Notification / Inventory などの後続処理 module が Ordering の永続化を直接更新しない
 - 初期実装では、単一 Spring Boot アプリケーション内のモジュラモノリスとしつつ、境界間連携は RabbitMQ message を介して行う

@@ -18,9 +18,6 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 public class PaymentConfirmationResultPayloadConverter {
 
-	static final String SUCCEEDED_ROUTING_KEY = "payment.confirmation.succeeded";
-	static final String FAILED_ROUTING_KEY = "payment.confirmation.failed";
-
 	private final ObjectMapper objectMapper;
 
 	public PaymentConfirmationResultPayloadConverter(ObjectMapper objectMapper) {
@@ -87,10 +84,10 @@ public class PaymentConfirmationResultPayloadConverter {
 	}
 
 	private static String messageType(String routingKey) {
-		if (SUCCEEDED_ROUTING_KEY.equals(routingKey)) {
+		if (PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY.equals(routingKey)) {
 			return PaymentConfirmationSucceeded.MESSAGE_TYPE;
 		}
-		if (FAILED_ROUTING_KEY.equals(routingKey)) {
+		if (PaymentConfirmationResultConsumerTopology.FAILED_ROUTING_KEY.equals(routingKey)) {
 			return PaymentConfirmationFailed.MESSAGE_TYPE;
 		}
 		return null;

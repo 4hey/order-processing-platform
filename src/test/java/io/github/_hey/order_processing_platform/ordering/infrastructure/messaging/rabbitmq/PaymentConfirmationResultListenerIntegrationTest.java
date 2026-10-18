@@ -11,7 +11,6 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
-import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.MessageProperties;
@@ -21,6 +20,7 @@ import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -45,7 +45,6 @@ import io.github._hey.order_processing_platform.ordering.application.outbox.Outb
 class PaymentConfirmationResultListenerIntegrationTest {
 
 	private static final String QUEUE_NAME = "payment.confirmation.results.integration.queue";
-	private static final String EXCHANGE_NAME = "payment.confirmation.results.integration.exchange";
 	private static final Instant CREATED_AT = Instant.parse("2026-07-27T10:00:00Z");
 	private static final Instant RESULT_AT = Instant.parse("2026-07-27T10:01:00Z");
 	private static final Instant DETECTED_AT = Instant.parse("2026-07-27T10:02:00Z");
@@ -95,7 +94,7 @@ class PaymentConfirmationResultListenerIntegrationTest {
 		insertAwaitingPaymentOrder("order-001");
 
 		sendPaymentResult(
-				PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"payment-result-001","orderId":"order-001","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
@@ -137,7 +136,7 @@ class PaymentConfirmationResultListenerIntegrationTest {
 		insertAwaitingPaymentOrder("order-002");
 
 		sendPaymentResult(
-				PaymentConfirmationResultPayloadConverter.FAILED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.FAILED_ROUTING_KEY,
 				"""
 						{"messageId":"payment-result-002","orderId":"order-002","failureReason":"DECLINED","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
@@ -184,7 +183,7 @@ class PaymentConfirmationResultListenerIntegrationTest {
 		insertAwaitingInventoryOrder("order-003");
 
 		sendPaymentResult(
-				PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"payment-result-003","orderId":"order-003","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
@@ -209,7 +208,7 @@ class PaymentConfirmationResultListenerIntegrationTest {
 	@Test
 	void recordsInvalidMessageWhenPayloadHasMessageIdButCannotBeProcessed() {
 		sendPaymentResult(
-				PaymentConfirmationResultPayloadConverter.FAILED_ROUTING_KEY,
+				PaymentConfirmationResultConsumerTopology.FAILED_ROUTING_KEY,
 				"""
 						{"messageId":"payment-result-004","occurredAt":"2026-07-27T10:01:00Z"}\
 						"""
@@ -237,7 +236,7 @@ class PaymentConfirmationResultListenerIntegrationTest {
 				.setContentEncoding(StandardCharsets.UTF_8.name())
 				.setMessageId(routingKey + "-amqp-message")
 				.build();
-		rabbitTemplate.send(EXCHANGE_NAME, routingKey, message);
+		rabbitTemplate.send(PaymentConfirmationResultConsumerTopology.EXCHANGE, routingKey, message);
 	}
 
 	private void insertAwaitingPaymentOrder(String orderId) {
@@ -315,22 +314,6 @@ class PaymentConfirmationResultListenerIntegrationTest {
 		);
 	}
 
-	private String issueType(String messageId) {
-		return jdbcTemplate.queryForObject(
-				"SELECT issue_type FROM order_inspection_views WHERE message_id = ?",
-				String.class,
-				messageId
-		);
-	}
-
-	private String issueReason(String messageId) {
-		return jdbcTemplate.queryForObject(
-				"SELECT issue_reason FROM order_inspection_views WHERE message_id = ?",
-				String.class,
-				messageId
-		);
-	}
-
 	private int count(String tableName) {
 		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + tableName, Integer.class);
 	}
@@ -368,38 +351,25 @@ class PaymentConfirmationResultListenerIntegrationTest {
 	static class PaymentConfirmationResultListenerIntegrationTestConfiguration {
 
 		@Bean
-		Queue paymentConfirmationResultQueue() {
-			return new Queue(QUEUE_NAME, false, false, true);
+		TopicExchange paymentEventsTestExchange() {
+			return new TopicExchange(PaymentConfirmationResultConsumerTopology.EXCHANGE, true, false);
 		}
 
 		@Bean
-		TopicExchange paymentConfirmationResultExchange() {
-			return new TopicExchange(EXCHANGE_NAME, false, true);
-		}
-
-		@Bean
-		Binding paymentConfirmationSucceededBinding(
-				Queue paymentConfirmationResultQueue,
-				TopicExchange paymentConfirmationResultExchange
+		RabbitAdmin rabbitAdmin(
+				ConnectionFactory connectionFactory,
+				@Qualifier("paymentEventsTestExchange") TopicExchange exchange,
+				@Qualifier("paymentConfirmationResultQueue") Queue queue,
+				@Qualifier("paymentConfirmationSucceededBinding") Binding succeededBinding,
+				@Qualifier("paymentConfirmationFailedBinding") Binding failedBinding
 		) {
-			return BindingBuilder.bind(paymentConfirmationResultQueue)
-					.to(paymentConfirmationResultExchange)
-					.with(PaymentConfirmationResultPayloadConverter.SUCCEEDED_ROUTING_KEY);
-		}
-
-		@Bean
-		Binding paymentConfirmationFailedBinding(
-				Queue paymentConfirmationResultQueue,
-				TopicExchange paymentConfirmationResultExchange
-		) {
-			return BindingBuilder.bind(paymentConfirmationResultQueue)
-					.to(paymentConfirmationResultExchange)
-					.with(PaymentConfirmationResultPayloadConverter.FAILED_ROUTING_KEY);
-		}
-
-		@Bean
-		RabbitAdmin rabbitAdmin(ConnectionFactory connectionFactory) {
-			return new RabbitAdmin(connectionFactory);
+			RabbitAdmin rabbitAdmin = new RabbitAdmin(connectionFactory);
+			rabbitAdmin.setExplicitDeclarationsOnly(true);
+			exchange.setAdminsThatShouldDeclare(rabbitAdmin);
+			queue.setAdminsThatShouldDeclare(rabbitAdmin);
+			succeededBinding.setAdminsThatShouldDeclare(rabbitAdmin);
+			failedBinding.setAdminsThatShouldDeclare(rabbitAdmin);
+			return rabbitAdmin;
 		}
 
 		@Bean

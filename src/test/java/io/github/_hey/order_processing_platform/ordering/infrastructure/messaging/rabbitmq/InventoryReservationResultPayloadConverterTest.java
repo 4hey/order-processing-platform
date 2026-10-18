@@ -24,7 +24,7 @@ class InventoryReservationResultPayloadConverterTest {
 		InventoryReservationResultPayloadConverter converter = converter();
 
 		InventoryReservationResultCommand command = converter.convert(message(
-				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","orderId":"order-001","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -43,7 +43,7 @@ class InventoryReservationResultPayloadConverterTest {
 		InventoryReservationResultPayloadConverter converter = converter();
 
 		InventoryReservationResultCommand command = converter.convert(message(
-				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.FAILED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","orderId":"order-001","failureReason":"SHORTAGE","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -62,7 +62,7 @@ class InventoryReservationResultPayloadConverterTest {
 		InventoryReservationResultPayloadConverter converter = converter();
 
 		InventoryReservationResultCommand command = converter.convert(message(
-				InventoryReservationResultPayloadConverter.FAILED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.FAILED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","orderId":"order-001","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -100,7 +100,7 @@ class InventoryReservationResultPayloadConverterTest {
 		InventoryReservationResultPayloadConverter converter = converter();
 
 		InventoryReservationResultCommand command = converter.convert(message(
-				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -118,7 +118,7 @@ class InventoryReservationResultPayloadConverterTest {
 		InventoryReservationResultPayloadConverter converter = converter();
 
 		InventoryReservationResultCommand command = converter.convert(message(
-				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"messageId":"message-001","orderId":"order-001","occurredAt":"not-instant"}\
 						"""
@@ -134,7 +134,7 @@ class InventoryReservationResultPayloadConverterTest {
 		InventoryReservationResultPayloadConverter converter = converter();
 
 		assertThatThrownBy(() -> converter.convert(message(
-				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"""
 						{"orderId":"order-001","occurredAt":"2026-07-27T10:00:00Z"}\
 						"""
@@ -148,7 +148,7 @@ class InventoryReservationResultPayloadConverterTest {
 		InventoryReservationResultPayloadConverter converter = converter();
 
 		assertThatThrownBy(() -> converter.convert(message(
-				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"{"
 		)))
 				.isInstanceOf(InventoryReservationResultPayloadConversionException.class)
@@ -160,7 +160,7 @@ class InventoryReservationResultPayloadConverterTest {
 		InventoryReservationResultPayloadConverter converter = converter();
 
 		assertThatThrownBy(() -> converter.convert(message(
-				InventoryReservationResultPayloadConverter.SUCCEEDED_ROUTING_KEY,
+				InventoryReservationResultConsumerTopology.SUCCEEDED_ROUTING_KEY,
 				"null"
 		)))
 				.isInstanceOf(InventoryReservationResultPayloadConversionException.class)

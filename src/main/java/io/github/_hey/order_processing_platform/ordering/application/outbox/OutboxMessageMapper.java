@@ -25,7 +25,6 @@ import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
 public class OutboxMessageMapper {
 
 	private static final String ORDER_AGGREGATE_TYPE = "Order";
-	private static final String ORDERING_EVENTS_EXCHANGE = "ordering.events";
 
 	private final OutboxPayloadSerializer payloadSerializer;
 	private final OutboxMessageIdGenerator messageIdGenerator;
@@ -185,7 +184,7 @@ public class OutboxMessageMapper {
 				ORDER_AGGREGATE_TYPE,
 				aggregateId,
 				payload,
-				ORDERING_EVENTS_EXCHANGE,
+				OrderingPublishedTopology.EXCHANGE,
 				routingKey,
 				occurredAt,
 				createdAt
