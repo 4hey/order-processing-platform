@@ -12,3 +12,9 @@ ordering:
     payment-confirmation-result:
       listener:
         enabled: false
+inventory:
+  simulator:
+    rabbitmq:
+      inventory-reservation-required:
+        listener:
+          enabled: false

@@ -196,8 +196,8 @@ class OutboxPublisherIntegrationTest {
 		RabbitAdmin rabbitAdmin(
 				ConnectionFactory connectionFactory,
 				@Qualifier("orderingEventsExchange") TopicExchange exchange,
-				@Qualifier("inventoryReservationRequiredQueue") Queue queue,
-				@Qualifier("inventoryReservationRequiredBinding") Binding binding
+				@Qualifier("outboxPublisherInventoryReservationRequiredTestQueue") Queue queue,
+				@Qualifier("outboxPublisherInventoryReservationRequiredTestBinding") Binding binding
 		) {
 			RabbitAdmin rabbitAdmin = new RabbitAdmin(connectionFactory);
 			rabbitAdmin.setExplicitDeclarationsOnly(true);
@@ -208,14 +208,16 @@ class OutboxPublisherIntegrationTest {
 		}
 
 		@Bean
-		Queue inventoryReservationRequiredQueue() {
+		Queue outboxPublisherInventoryReservationRequiredTestQueue() {
 			return new Queue(QUEUE_NAME, false, false, true);
 		}
 
 		@Bean
-		Binding inventoryReservationRequiredBinding(Queue inventoryReservationRequiredQueue) {
+		Binding outboxPublisherInventoryReservationRequiredTestBinding(
+				@Qualifier("outboxPublisherInventoryReservationRequiredTestQueue") Queue queue
+		) {
 			return new Binding(
-					inventoryReservationRequiredQueue.getName(),
+					queue.getName(),
 					Binding.DestinationType.QUEUE,
 					OrderingPublishedTopology.EXCHANGE,
 					ROUTING_KEY,
