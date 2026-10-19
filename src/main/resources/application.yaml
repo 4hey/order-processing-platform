@@ -42,3 +42,12 @@ inventory:
         listener:
           enabled: true
         queue: inventory.inventory-reservation-required.queue
+
+payment:
+  simulator:
+    failed-customer-ids: []
+    rabbitmq:
+      payment-confirmation-required:
+        listener:
+          enabled: true
+        queue: payment.payment-confirmation-required.queue
