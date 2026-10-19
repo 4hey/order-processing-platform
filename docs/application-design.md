@@ -1591,6 +1591,18 @@ Inventory Simulator には database persistence、Inbox、Outbox、重複排除�
 
 Payment simulator は、`PaymentConfirmationRequired` を受信し、支払い確認成功または支払い確認失敗を表す result message を publish する。
 
+支払い確認の判定には `payment.simulator.failed-customer-ids` の設定値を使用する。
+要求の `customerId` が設定値に含まれる場合は `payment.confirmation.failed`、含まれない場合は `payment.confirmation.succeeded` へ publish する。
+
+結果 message の `messageId` は、要求 message の `messageId` から次の形式で生成する。
+
+```text
+payment-confirmation-result:<requestMessageId>
+```
+
+同じ要求が再配送された場合は同じ `messageId` の結果を再度 publish する。
+Payment Simulator には database persistence、Inbox、Outbox、重複排除を持たせない。
+
 在庫確保失敗と支払い確認失敗は、Ordering Context の業務状態に影響する。
 そのため、これらは初期実装で扱う。
 

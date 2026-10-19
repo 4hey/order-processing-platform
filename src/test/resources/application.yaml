@@ -18,3 +18,9 @@ inventory:
       inventory-reservation-required:
         listener:
           enabled: false
+payment:
+  simulator:
+    rabbitmq:
+      payment-confirmation-required:
+        listener:
+          enabled: false
