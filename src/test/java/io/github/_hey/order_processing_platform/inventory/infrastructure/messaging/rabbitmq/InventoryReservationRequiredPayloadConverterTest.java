@@ -65,10 +65,30 @@ class InventoryReservationRequiredPayloadConverterTest {
 	}
 
 	@Test
+	void throwsConversionExceptionWhenMessageIdIsBlank() {
+		assertConversionFails(
+				"""
+						{"messageId":" ","orderId":"order-001","orderLines":[{"productId":"product-001","quantity":2}]}\
+						""",
+				"messageId is required"
+		);
+	}
+
+	@Test
 	void throwsConversionExceptionWhenOrderIdIsMissing() {
 		assertConversionFails(
 				"""
 						{"messageId":"request-001","orderLines":[{"productId":"product-001","quantity":2}]}\
+						""",
+				"orderId is required"
+		);
+	}
+
+	@Test
+	void throwsConversionExceptionWhenOrderIdIsBlank() {
+		assertConversionFails(
+				"""
+						{"messageId":"request-001","orderId":" ","orderLines":[{"productId":"product-001","quantity":2}]}\
 						""",
 				"orderId is required"
 		);
@@ -109,6 +129,16 @@ class InventoryReservationRequiredPayloadConverterTest {
 		assertConversionFails(
 				"""
 						{"messageId":"request-001","orderId":"order-001","orderLines":[{"quantity":2}]}\
+						""",
+				"orderLine productId is required"
+		);
+	}
+
+	@Test
+	void throwsConversionExceptionWhenProductIdIsBlank() {
+		assertConversionFails(
+				"""
+						{"messageId":"request-001","orderId":"order-001","orderLines":[{"productId":" ","quantity":2}]}\
 						""",
 				"orderLine productId is required"
 		);
