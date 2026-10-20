@@ -23,7 +23,7 @@
 
 * `docs/domain-assumptions.md`
 * `docs/ubiquitous-language.md`
-* `docs/use-cases.md`
+* `docs/use-case.md`
 
 本プロジェクトでは、完全なECシステムではなく、注文処理の中でも以下の範囲を主な対象とする。
 
@@ -76,12 +76,12 @@
 
 本プロジェクトでは、対象範囲である注文処理を、以下のサブドメイン候補に分けて考える。
 
-| サブドメイン | 分類                   | 概要                                   | 本プロジェクトで扱う範囲                                           |
-| ------ | -------------------- | ------------------------------------ | ------------------------------------------------------ |
-| 注文管理   | Core Domain          | 顧客の注文を受け付け、注文成立または注文取消までの状態遷移を管理する領域 | 注文作成、商品確保結果の反映、支払い確認結果の反映、注文成立、注文取消、注文状況確認、確認が必要な注文の参照 |
-| 在庫管理   | Supporting Subdomain | 商品在庫、在庫数量、確保、解放、入出庫、棚卸、保管場所などを扱う領域   | 注文された商品の確保、支払い確認失敗時の商品解放                               |
-| 決済     | Generic Subdomain    | 支払い手段、決済承認、売上確定、返金、決済会社連携などを扱う領域     | 注文成立可否を判断するための支払い確認、決済承認相当の結果取得                        |
-| 通知     | Generic Subdomain    | 顧客や関係者に対して、業務上必要な情報を適切なチャネルで届ける領域    | 注文成立または注文取消の結果を顧客へ知らせること、通知結果の取得                       |
+| サブドメイン | 分類 | 概要 | 本プロジェクトで扱う範囲 |
+| --- | --- | --- | --- |
+| 注文管理 | Core Domain | 顧客の注文を受け付け、注文成立または注文取消までの状態遷移を管理する領域 | 注文作成、商品確保結果の反映、支払い確認結果の反映、注文成立、注文取消、注文状況確認、確認が必要な注文の参照 |
+| 在庫管理 | Supporting Subdomain | 商品在庫、在庫数量、確保、解放、入出庫、棚卸、保管場所などを扱う領域 | 注文された商品の確保、支払い確認失敗時の商品解放 |
+| 決済 | Generic Subdomain | 支払い手段、決済承認、売上確定、返金、決済会社連携などを扱う領域 | 注文成立可否を判断するための支払い確認、決済承認相当の結果取得 |
+| 通知 | Generic Subdomain | 顧客や関係者に対して、業務上必要な情報を適切なチャネルで届ける領域 | 注文成立または注文取消の結果を顧客へ知らせること、通知結果の取得 |
 
 この表における「本プロジェクトで扱う範囲」は、各サブドメインそのものの範囲を狭めるものではない。
 各サブドメインは本来より広い問題領域を持つが、本プロジェクトでは注文処理に必要な一部の関心だけを扱う。
@@ -183,15 +183,14 @@
 実際のECでは、Eメール、SMS、Push通知、外部通知サービス、通知テンプレート、通知チャネル管理などが関係する。
 
 ただし、本プロジェクトの Core Domain は注文管理である。
-そのため、本プロジェクトでは通知全体を扱わず、注文管理が注文成立または注文取消の結果を顧客へ知らせるために必要な通知依頼と通知結果に範囲を限定する。
+そのため、本プロジェクトでは通知全体を扱わず、注文成立または注文取消の結果を顧客へ知らせるために必要な通知処理に範囲を限定する。
 
 本プロジェクトで扱う範囲:
 
 * 注文成立を顧客へ知らせる。
 * 注文取消を顧客へ知らせる。
-* 顧客への通知に成功したか判断する。
-* 顧客への通知に失敗したか判断する。
-* 通知失敗によって、成立済みまたは取消済みの注文状態を変更しない。
+* 通知処理の結果を扱う。
+* 顧客への通知失敗によって、成立済みまたは取消済みの注文状態を変更しない。
 
 本プロジェクトで扱わない範囲:
 
@@ -212,33 +211,33 @@
 
 初期設計では、サブドメイン候補に対して、以下の境界づけられたコンテキスト候補を割り当てる。
 
-| サブドメイン | 分類                   | 境界づけられたコンテキスト候補      | 本プロジェクトでの扱い                                                   |
-| ------ | -------------------- | -------------------- | ------------------------------------------------------------- |
-| 注文管理   | Core Domain          | Ordering Context     | 実装対象の中心。注文の状態遷移、成立・取消判断、注文状況参照、運用者向け確認情報を扱う                   |
-| 在庫管理   | Supporting Subdomain | Inventory Context    | コンテキスト全体は実装せず、Ordering Context が利用する商品確保・商品解放の公開契約を定義し、代替実装する |
-| 決済     | Generic Subdomain    | Payment Context      | コンテキスト全体は実装せず、Ordering Context が利用する支払い確認の公開契約を定義し、代替実装する     |
-| 通知     | Generic Subdomain    | Notification Context | コンテキスト全体は実装せず、Ordering Context が利用する通知依頼・通知結果の公開契約を定義し、代替実装する |
+| サブドメイン | 分類 | 境界づけられたコンテキスト候補 | 本プロジェクトでの扱い |
+| --- | --- | --- | --- |
+| 注文管理 | Core Domain | Ordering Context | 実装対象の中心。注文の状態遷移、成立・取消判断、注文状況参照、運用者向け確認情報を扱う |
+| 在庫管理 | Supporting Subdomain | Inventory Context | Ordering Context が利用する商品確保・商品解放の公開契約を持つ境界として認識する |
+| 決済 | Generic Subdomain | Payment Context | Ordering Context が利用する支払い確認の公開契約を持つ境界として認識する |
+| 通知 | Generic Subdomain | Notification Context | Ordering Context が利用する通知依頼・通知結果の公開契約を持つ境界として認識する |
 
 この表では、サブドメインを問題領域の分類として扱い、境界づけられたコンテキスト候補を解決領域側のモデル境界として扱う。
 
 本プロジェクトでは、上記の境界づけられたコンテキスト候補のうち、Ordering Context を実装対象の中心とする。
 
 Inventory Context、Payment Context、Notification Context は、Ordering Context と関係する境界として認識する。
-ただし、本プロジェクトではそれぞれのコンテキスト全体を実装するのではなく、Ordering Context が注文状態を進めるために必要な公開契約を定義し、その契約を満たす代替実装を用意する。
+この段階では、それぞれのコンテキスト内部の詳細なモデルや実装方式ではなく、Ordering Context が注文処理を行ううえで必要となる責務と公開契約との関係を整理する。
 
-そのため、実装では Ordering Context における状態遷移、不変条件、失敗時の補償、冪等性、調査可能性を重点的に扱う。
+そのため、Ordering Context における状態遷移、不変条件、失敗時の扱い、冪等性、調査可能性を重点的に扱う。
 
 なお、顧客向けの注文状況確認や、運用者向けの確認対象注文の参照は、独立した境界づけられたコンテキストとしては扱わない。
 これらは Ordering Context 内の参照用途として扱い、参照モデル、CQRS、Projection、Redis などによる読み取り最適化の詳細は、後続の `domain-design.md`、ADR、またはアプリケーション設計で検討する。
 
 ---
 
-# 境界づけられたコンテキスト候補と
+# 境界づけられたコンテキスト候補と関係
 
 この図は、注文処理に関係する境界づけられたコンテキスト候補と、Ordering Context から見た依存方向を示す。
 
 Inventory Context、Payment Context、Notification Context は、概念上の境界づけられたコンテキスト候補として示している。
-ただし、本プロジェクトではこれらのコンテキスト全体を実装対象とはせず、Ordering Context が注文状態を進めるために必要な公開契約のみを扱う。
+この図では、初期実装でどこまで実装するかではなく、注文処理という問題領域において各コンテキスト間にどのような関係が存在するかを表す。
 
 ```mermaid
 flowchart LR
@@ -261,7 +260,8 @@ flowchart LR
 Ordering Context は、Inventory Context、Payment Context、Notification Context の内部モデルを直接扱わない。
 Ordering Context が利用するのは、注文処理に必要な商品確保結果、商品解放結果、支払い確認結果、通知結果である。
 
-本プロジェクトでは、これらの関係を本格的な複数BC間連携として実装するのではなく、Ordering Context 側の Port と代替実装によって表現する。
+この図は各コンテキスト間の概念上の関係を示すものであり、初期実装で利用する契約や具体的な連携方式は、後述する「実装スコープ」および後続の設計ドキュメントで扱う。
+
 OHS / Published Language / ACL は、将来的に各コンテキストを独立して実装または連携する場合の検討事項として扱う。
 
 ---
@@ -272,7 +272,7 @@ OHS / Published Language / ACL は、将来的に各コンテキストを独立�
 
 Ordering Context は、注文管理サブドメインに対応する中心的な境界づけられたコンテキストである。
 
-本プロジェクトでは、Ordering Context を、注文状態の正本を管理し、商品確保結果、支払い確認結果、通知結果を注文処理に反映する境界として扱う。
+Ordering Context を、注文状態の正本を管理し、商品確保結果、支払い確認結果、通知結果を注文処理に反映する境界として扱う。
 
 Ordering Context は、Inventory Context、Payment Context、Notification Context の内部モデルを直接扱わず、注文管理に必要な結果だけを受け取り、注文状態を一貫して管理する。
 
@@ -284,9 +284,9 @@ Ordering Context は、Inventory Context、Payment Context、Notification Contex
 
 Inventory Context は、在庫管理サブドメインに対応する境界づけられたコンテキスト候補である。
 
-本プロジェクトでは、Inventory Context を、Ordering Context が商品確保結果と商品解放結果を取得するための境界として扱う。
+Inventory Context は、Ordering Context から商品確保または商品解放の依頼を受け、それぞれの処理結果を返す境界として扱う。
 
-Ordering Context は、Inventory Context の内部モデルを直接扱わず、注文成立可否の判断に必要な商品確保結果と商品解放結果のみを利用する。
+Ordering Context は、Inventory Context の内部モデルを直接扱わず、注文処理に必要な商品確保結果と商品解放結果のみを利用する。
 
 ---
 
@@ -294,7 +294,7 @@ Ordering Context は、Inventory Context の内部モデルを直接扱わず、
 
 Payment Context は、決済サブドメインに対応する境界づけられたコンテキスト候補である。
 
-本プロジェクトでは、Payment Context を、Ordering Context が支払い確認結果を取得するための境界として扱う。
+Payment Context は、Ordering Context から支払い確認の依頼を受け、その結果を返す境界として扱う。
 
 Ordering Context は、Payment Context の内部モデルを直接扱わず、注文成立可否の判断に必要な支払い確認結果のみを利用する。
 
@@ -304,10 +304,11 @@ Ordering Context は、Payment Context の内部モデルを直接扱わず、�
 
 Notification Context は、通知サブドメインに対応する境界づけられたコンテキスト候補である。
 
-本プロジェクトでは、Notification Context を、Ordering Context が通知依頼と通知結果を扱うための境界として扱う。
+Notification Context は、Ordering Context から通知依頼を受け、注文成立または注文取消の結果を顧客へ通知し、その処理結果を返す境界として扱う。
 
-Ordering Context は、Notification Context の内部モデルを直接扱わず、注文成立または注文取消後の顧客連絡結果のみを利用する。
+Ordering Context は、Notification Context の内部モデルを直接扱わず、注文処理に必要な通知依頼と通知結果のみを利用する。
 
+顧客への通知失敗は、成立済みまたは取消済みの注文状態を変更する理由にはならない。
 
 ---
 
@@ -315,12 +316,12 @@ Ordering Context は、Notification Context の内部モデルを直接扱わず
 
 ## Inventory Context と Ordering Context
 
-| 項目           | 内容                                                                                       |
-| ------------ | ---------------------------------------------------------------------------------------- |
-| 依存する側        | Ordering Context                                                                         |
-| 境界として認識する側   | Inventory Context                                                                        |
-| 本プロジェクトで扱う契約 | 商品確保結果、商品解放結果                                                                            |
-| 理由           | Ordering Context は、注文成立可否を判断するために、注文された商品を必要数量分確保できたか、また支払い確認失敗時に確保済みの商品を解放できたかを知る必要がある。 |
+| 項目 | 内容 |
+| --- | --- |
+| 依存する側 | Ordering Context |
+| 境界として認識する側 | Inventory Context |
+| 概念上の契約 | 商品確保依頼、商品確保結果、商品解放依頼、商品解放結果 |
+| 理由 | Ordering Context は、注文成立可否を判断するために、注文された商品を必要数量分確保できたか、また支払い確認失敗時に確保済みの商品を解放できたかを知る必要がある。 |
 
 Ordering Context は、Inventory Context の内部モデルを直接扱わない。
 Ordering Context が必要とするのは、在庫管理の詳細な在庫状態ではなく、注文処理に必要な商品確保結果と商品解放結果である。
@@ -334,12 +335,12 @@ Ordering Context が必要とするのは、在庫管理の詳細な在庫状態
 
 ## Payment Context と Ordering Context
 
-| 項目           | 内容                                                         |
-| ------------ | ---------------------------------------------------------- |
-| 依存する側        | Ordering Context                                           |
-| 境界として認識する側   | Payment Context                                            |
-| 本プロジェクトで扱う契約 | 支払い確認結果                                                    |
-| 理由           | Ordering Context は、注文成立可否を判断するために、対象注文の支払いを確認できたかを知る必要がある。 |
+| 項目 | 内容 |
+| --- | --- |
+| 依存する側 | Ordering Context |
+| 境界として認識する側 | Payment Context |
+| 概念上の契約 | 支払い確認依頼、支払い確認結果 |
+| 理由 | Ordering Context は、注文成立可否を判断するために、対象注文の支払いを確認できたかを知る必要がある。 |
 
 Ordering Context は、Payment Context の内部モデルを直接扱わない。
 Ordering Context が必要とするのは、決済処理の詳細ではなく、注文成立可否の判断に必要な支払い確認結果である。
@@ -353,12 +354,12 @@ Ordering Context が必要とするのは、決済処理の詳細ではなく、
 
 ## Notification Context と Ordering Context
 
-| 項目           | 内容                                                              |
-| ------------ | --------------------------------------------------------------- |
-| 依存する側        | Ordering Context                                                |
-| 境界として認識する側   | Notification Context                                            |
-| 本プロジェクトで扱う契約 | 通知依頼、通知結果                                                       |
-| 理由           | Ordering Context は、注文成立または注文取消の結果を顧客へ知らせるために、通知依頼と通知結果を扱う必要がある。 |
+| 項目 | 内容 |
+| --- | --- |
+| 依存する側 | Ordering Context |
+| 境界として認識する側 | Notification Context |
+| 概念上の契約 | 通知依頼、通知結果 |
+| 理由 | Ordering Context は、注文成立または注文取消の結果を顧客へ知らせるために、通知依頼と通知結果を扱う。 |
 
 Ordering Context は、Notification Context の内部モデルを直接扱わない。
 Ordering Context が必要とするのは、通知チャネルや配信処理の詳細ではなく、注文結果の通知依頼と通知結果である。
@@ -379,29 +380,29 @@ Ordering Context が必要とするのは、通知チャネルや配信処理の
 Inventory Context、Payment Context、Notification Context は、在庫管理、決済、通知サブドメインに対応しうる境界づけられたコンテキスト候補として認識する。
 ただし、本プロジェクトでは、これらのコンテキストの内部モデル全体は実装しない。
 
-Ordering Context は、注文状態を進めるために必要な範囲で、以下の契約のみを利用する。
+初期実装では、Ordering Context と各周辺境界との関係を以下の範囲に限定する。
 
-* Inventory Context からは、商品確保結果と商品解放結果を利用する。
-* Payment Context からは、支払い確認結果を利用する。
-* Notification Context からは、通知依頼と通知結果を利用する。
+* Inventory Context との関係では、商品確保とその結果を扱う。商品解放および商品解放結果は将来拡張とする。
+* Payment Context との関係では、支払い確認とその結果を扱う。
+* Notification Context との関係では、注文成立または注文取消を顧客へ通知するところまでを扱う。通知結果は Ordering Context では扱わない。
 
-本プロジェクトの実装では、これらの契約を Ordering Context 側の Port として定義し、開発・デモ・テスト用の代替実装を用意する。
+Inventory、Payment、Notification の本格的なドメインモデルや、それらが本来持ちうる業務機能全体は、本プロジェクトの実装対象外とする。
 
-代替実装は、Ordering Context の状態遷移、失敗時の補償、冪等性、調査可能性を検証するために必要な振る舞いを再現する。
-Inventory、Payment、Notification それぞれの本格的なドメインモデル、公開言語、ACL、外部サービス連携は、本プロジェクトの対象外とする。
+また、Inventory Context における商品解放とその結果、および Notification Context から Ordering Context への通知結果の連携は、将来拡張として扱う。
 
-非同期処理、イベント発行、Outbox、RabbitMQ、Redis、読み取り最適化の詳細は、後続のADRまたはアプリケーション設計で扱う。
+各コンテキスト間の具体的な連携方式、メッセージやイベントの形式、非同期処理、外部サービスとの接続方法などの実装詳細は、後続のADRまたはアプリケーション設計で扱う。
 
 ---
 
 # 後続の設計で扱うこと
 
-このドキュメントでは、サブドメイン、境界づけられたコンテキスト候補、および Ordering Context から見た周辺境界との関係を整理した。
+このドキュメントでは、サブドメイン、境界づけられたコンテキスト候補、および Ordering Context と周辺境界との関係を整理した。
 
 以下の詳細は、後続の `domain-design.md`、ADR、API設計、アプリケーション設計で扱う。
 
 * Ordering Context の集約、状態遷移、不変条件
-* 商品確保結果、支払い確認結果、通知結果を Ordering Context に反映する方法
-* Inventory、Payment、Notification との契約を Ordering Context 側の Port として定義する方法
-* 非同期処理、Outbox、RabbitMQ、冪等性、再実行の扱い
+* Inventory Context、Payment Context から受け取る結果を Ordering Context の処理へ反映する方法
+* Ordering Context と Inventory Context、Payment Context、Notification Context の具体的な連携方式
+* コンテキスト間で受け渡すメッセージやイベントの形式
+* 非同期処理、イベント発行、冪等性、再実行などの実装方式
 * 顧客向け・運用者向けの読み取りモデル、読み取り最適化、調査対象注文の扱い

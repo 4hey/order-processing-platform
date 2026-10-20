@@ -855,6 +855,11 @@ Inventory Simulator は consumer として、durable な `inventory.inventory-re
 
 Inventory Simulator は publisher として、durable な `inventory.events` を宣言する。
 
+Notification Simulator は consumer として、durable な `notification.order-events.queue` を宣言する。
+この queue は `ordering.events` の `order.confirmed` と `order.cancelled` に binding する。
+`ordering.events` は Ordering Context が所有するため、Notification Simulator は exchange 名を参照するだけで宣言しない。
+Notification Simulator は今回 publisher ではないため、Notification 所有の exchange や result message は持たない。
+
 Ordering Context は consumer として、次の durable queue と binding を宣言する。
 
 - `ordering.inventory-reservation-results.queue` を `inventory.events` の `inventory.reservation.succeeded` / `inventory.reservation.failed` に binding する
@@ -906,7 +911,7 @@ PaymentConfirmationResultListener
   -> HandlePaymentConfirmationResultService
 ```
 
-message payload の形式不正など、Application Service に渡す前に検出できる invalid message については、専用の変換処理またはエラーハンドリングで `INVALID_MESSAGE` として Inspection View に記録する。
+Ordering Context が受信する外部 result message について、message payload の形式不正など、Application Service に渡す前に検出できる invalid message は、専用の変換処理またはエラーハンドリングで `INVALID_MESSAGE` として Inspection View に記録する。
 
 ただし、Listener が業務判断を持つのではなく、invalid message として記録するための情報に変換するだけに留める。
 
@@ -1305,14 +1310,18 @@ AWAITING_PAYMENT_CONFIRMATION
 
 ```text
 OrderConfirmed
-  -> RabbitMQ
+  -> Ordering Outbox
+  -> ordering.events
+  -> order.confirmed
+  -> notification.order-events.queue
   -> Notification Simulator
 ```
 
 通知成功・通知失敗は、`Order` 集約の状態を変更しない。
 
-初期実装では、Notification Simulator は後続処理失敗イベントを publish しない。
-そのため、通知失敗を `FOLLOW_UP_PROCESS_FAILED` として記録する処理は実装しない。
+Notification Simulator は `messageId`、`orderId`、`customerId` を受け取り、INFO log に顧客通知のシミュレーション結果を出力する。常に成功扱いとし、実際の email・SMS・外部 notification provider には接続しない。
+database persistence、Inbox、Outbox、duplicate elimination は持たないため、RabbitMQ の at-least-once delivery により再配送された message は再度 log を出力する。
+初期実装では result message、`NotificationSucceeded`、`NotificationFailed` を publish しない。そのため、通知失敗を `FOLLOW_UP_PROCESS_FAILED` として記録する処理は実装しない。
 
 ### 14.2 注文取消後
 
@@ -1320,14 +1329,16 @@ OrderConfirmed
 
 ```text
 OrderCancelled
-  -> RabbitMQ
+  -> Ordering Outbox
+  -> ordering.events
+  -> order.cancelled
+  -> notification.order-events.queue
   -> Notification Simulator
 ```
 
-Inventory Simulator は在庫予約状態を永続化しないため、`OrderCancelled` を受信して在庫を解放する処理は実装しない。
+Inventory Simulator は在庫予約状態を永続化しないため、初期実装では `OrderCancelled` を購読せず、在庫解放処理も実装しない。
 
-初期実装では、Notification Simulator は後続処理失敗イベントを publish しない。
-そのため、顧客通知失敗を `FOLLOW_UP_PROCESS_FAILED` として記録する処理は実装しない。
+Notification Simulator は取消通知も INFO log でシミュレートし、常に成功扱いとする。`NotificationFailed` と `FOLLOW_UP_PROCESS_FAILED` の連携は将来拡張とする。
 
 ### 14.3 FOLLOW_UP_PROCESS_FAILED の扱い
 
@@ -1608,7 +1619,7 @@ Payment Simulator には database persistence、Inbox、Outbox、重複排除を
 
 Notification simulator は、`OrderConfirmed` または `OrderCancelled` を受信し、顧客通知処理をシミュレートする。
 
-Inventory Simulator は在庫予約状態を永続化しないため、`OrderCancelled` を受信して在庫を解放する処理は実装しない。
+Inventory Simulator は在庫予約状態を永続化しないため、初期実装では `OrderCancelled` を購読せず、在庫解放処理も実装しない。
 
 初期実装では、Notification simulator は成功扱いで処理する。
 Notification simulator は、`NotificationFailed` のような後続処理失敗イベントを publish しない。
@@ -1650,21 +1661,29 @@ io.github._hey.order_processing_platform
 
   inventory
     application
+      InventoryReservationRequest
+      InventoryReservationResult
+      InventoryReservationSimulator
     infrastructure
+      config
       messaging
-      simulator
 
   payment
     application
+      PaymentConfirmationRequest
+      PaymentConfirmationResult
+      PaymentConfirmationSimulator
     infrastructure
+      config
       messaging
-      simulator
 
   notification
     application
+      NotificationRequest
+      NotificationType
+      NotificationSimulator
     infrastructure
       messaging
-      simulator
 ```
 
 `ordering`, `inventory`, `payment`, `notification` は、業務上の境界を表す module である。
