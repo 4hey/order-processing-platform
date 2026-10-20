@@ -24,3 +24,9 @@ payment:
       payment-confirmation-required:
         listener:
           enabled: false
+notification:
+  simulator:
+    rabbitmq:
+      order-events:
+        listener:
+          enabled: false
