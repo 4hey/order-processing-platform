@@ -11,6 +11,7 @@ import io.github._hey.order_processing_platform.ordering.domain.model.Order;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderStatus;
+import io.github._hey.order_processing_platform.ordering.domain.model.PaymentMethodId;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -29,6 +30,9 @@ class OrderEntity {
 
 	@Column(name = "customer_id", nullable = false, length = 100)
 	private String customerId;
+
+	@Column(name = "payment_method_id", nullable = false, length = 100)
+	private String paymentMethodId;
 
 	@Column(name = "status", nullable = false, length = 50)
 	private String status;
@@ -61,6 +65,7 @@ class OrderEntity {
 	private OrderEntity(Order order) {
 		this.orderId = order.orderId().value();
 		this.customerId = order.customerId().value();
+		this.paymentMethodId = order.paymentMethodId().value();
 		this.status = order.status().name();
 		this.cancellationReason = cancellationReasonValue(order.cancellationReason());
 		this.createdAt = order.createdAt();
@@ -78,6 +83,7 @@ class OrderEntity {
 
 	void updateFrom(Order order) {
 		this.customerId = order.customerId().value();
+		this.paymentMethodId = order.paymentMethodId().value();
 		this.status = order.status().name();
 		this.cancellationReason = cancellationReasonValue(order.cancellationReason());
 		this.createdAt = order.createdAt();
@@ -94,6 +100,7 @@ class OrderEntity {
 		return Order.reconstruct(
 				OrderId.of(orderId),
 				CustomerId.of(customerId),
+				PaymentMethodId.of(paymentMethodId),
 				domainOrderLines,
 				OrderStatus.valueOf(status),
 				cancellationReasonValue(cancellationReason),

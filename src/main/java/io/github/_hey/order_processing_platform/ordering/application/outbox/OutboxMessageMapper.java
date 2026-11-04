@@ -121,6 +121,7 @@ public class OutboxMessageMapper {
 						messageId,
 						event.orderId().value(),
 						event.customerId().value(),
+						event.paymentMethodId().value(),
 						event.occurredAt().toString()
 				)),
 				"payment.confirmation.required",
