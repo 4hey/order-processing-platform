@@ -29,6 +29,7 @@ import io.github._hey.order_processing_platform.ordering.domain.model.Cancellati
 import io.github._hey.order_processing_platform.ordering.domain.model.CustomerId;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
+import io.github._hey.order_processing_platform.ordering.domain.model.PaymentMethodId;
 import io.github._hey.order_processing_platform.ordering.domain.model.ProductId;
 import io.github._hey.order_processing_platform.ordering.domain.model.Quantity;
 
@@ -80,7 +81,9 @@ class OutboxMessageMapperTest {
 	void convertsPaymentConfirmationRequiredToPendingOutboxMessage() {
 		CapturingPayloadSerializer serializer = new CapturingPayloadSerializer();
 		OutboxMessageMapper mapper = outboxMessageMapperWith(serializer);
-		PaymentConfirmationRequired event = new PaymentConfirmationRequired(ORDER_ID, CUSTOMER_ID, OCCURRED_AT);
+		PaymentConfirmationRequired event = new PaymentConfirmationRequired(
+				ORDER_ID, CUSTOMER_ID, PaymentMethodId.of("payment-method-001"), OCCURRED_AT
+		);
 
 		OutboxMessage message = singleMessage(mapper, event);
 
@@ -92,6 +95,7 @@ class OutboxMessageMapperTest {
 				message.id(),
 				ORDER_ID.value(),
 				CUSTOMER_ID.value(),
+				"payment-method-001",
 				OCCURRED_AT.toString()
 		));
 	}

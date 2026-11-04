@@ -19,6 +19,7 @@ public class Order {
 
 	private final OrderId orderId;
 	private final CustomerId customerId;
+	private final PaymentMethodId paymentMethodId;
 	private final List<OrderLine> orderLines;
 	private OrderStatus status;
 	private CancellationReason cancellationReason;
@@ -28,14 +29,16 @@ public class Order {
 	private Instant cancelledAt;
 	private final List<DomainEvent> domainEvents = new ArrayList<>();
 
-	private Order(OrderId orderId, CustomerId customerId, List<OrderLine> orderLines, Instant createdAt) {
+	private Order(OrderId orderId, CustomerId customerId, PaymentMethodId paymentMethodId, List<OrderLine> orderLines, Instant createdAt) {
 		validateOrderId(orderId);
 		validateCustomerId(customerId);
+		validatePaymentMethodId(paymentMethodId);
 		validateOrderLines(orderLines);
 		validateInstant(createdAt, "createdAt");
 
 		this.orderId = orderId;
 		this.customerId = customerId;
+		this.paymentMethodId = paymentMethodId;
 		this.orderLines = List.copyOf(orderLines);
 		this.createdAt = createdAt;
 		this.statusChangedAt = createdAt;
@@ -46,6 +49,7 @@ public class Order {
 	private Order(
 			OrderId orderId,
 			CustomerId customerId,
+			PaymentMethodId paymentMethodId,
 			List<OrderLine> orderLines,
 			OrderStatus status,
 			CancellationReason cancellationReason,
@@ -56,6 +60,7 @@ public class Order {
 	) {
 		validateOrderId(orderId);
 		validateCustomerId(customerId);
+		validatePaymentMethodId(paymentMethodId);
 		validateOrderLines(orderLines);
 		validateStatus(status);
 		validateInstant(createdAt, "createdAt");
@@ -64,6 +69,7 @@ public class Order {
 
 		this.orderId = orderId;
 		this.customerId = customerId;
+		this.paymentMethodId = paymentMethodId;
 		this.orderLines = List.copyOf(orderLines);
 		this.status = status;
 		this.cancellationReason = cancellationReason;
@@ -73,13 +79,14 @@ public class Order {
 		this.cancelledAt = cancelledAt;
 	}
 
-	public static Order create(OrderId orderId, CustomerId customerId, List<OrderLine> orderLines, Instant createdAt) {
-		return new Order(orderId, customerId, orderLines, createdAt);
+	public static Order create(OrderId orderId, CustomerId customerId, PaymentMethodId paymentMethodId, List<OrderLine> orderLines, Instant createdAt) {
+		return new Order(orderId, customerId, paymentMethodId, orderLines, createdAt);
 	}
 
 	public static Order reconstruct(
 			OrderId orderId,
 			CustomerId customerId,
+			PaymentMethodId paymentMethodId,
 			List<OrderLine> orderLines,
 			OrderStatus status,
 			CancellationReason cancellationReason,
@@ -91,6 +98,7 @@ public class Order {
 		return new Order(
 				orderId,
 				customerId,
+				paymentMethodId,
 				orderLines,
 				status,
 				cancellationReason,
@@ -124,7 +132,7 @@ public class Order {
 
 		this.status = OrderStatus.AWAITING_PAYMENT_CONFIRMATION;
 		this.statusChangedAt = requestedAt;
-		this.domainEvents.add(new PaymentConfirmationRequired(orderId, customerId, requestedAt));
+		this.domainEvents.add(new PaymentConfirmationRequired(orderId, customerId, paymentMethodId, requestedAt));
 	}
 
 	public void cancelDueToInventoryShortage(Instant cancelledAt) {
@@ -164,6 +172,10 @@ public class Order {
 
 	public CustomerId customerId() {
 		return customerId;
+	}
+
+	public PaymentMethodId paymentMethodId() {
+		return paymentMethodId;
 	}
 
 	public List<OrderLine> orderLines() {
@@ -219,6 +231,12 @@ public class Order {
 	private static void validateCustomerId(CustomerId customerId) {
 		if (customerId == null) {
 			throw new DomainException("customerId is required");
+		}
+	}
+
+	private static void validatePaymentMethodId(PaymentMethodId paymentMethodId) {
+		if (paymentMethodId == null) {
+			throw new DomainException("paymentMethodId is required");
 		}
 	}
 

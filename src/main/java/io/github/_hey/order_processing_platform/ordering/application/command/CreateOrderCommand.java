@@ -6,11 +6,13 @@ import io.github._hey.order_processing_platform.ordering.application.exception.A
 
 public record CreateOrderCommand(
 		String customerId,
+		String paymentMethodId,
 		List<OrderLineCommand> orderLines
 ) {
 
 	public CreateOrderCommand {
 		validateCustomerId(customerId);
+		validatePaymentMethodId(paymentMethodId);
 		validateOrderLines(orderLines);
 		orderLines = List.copyOf(orderLines);
 	}
@@ -28,6 +30,12 @@ public record CreateOrderCommand(
 	private static void validateCustomerId(String customerId) {
 		if (customerId == null) {
 			throw new ApplicationException("customerId is required");
+		}
+	}
+
+	private static void validatePaymentMethodId(String paymentMethodId) {
+		if (paymentMethodId == null) {
+			throw new ApplicationException("paymentMethodId is required");
 		}
 	}
 

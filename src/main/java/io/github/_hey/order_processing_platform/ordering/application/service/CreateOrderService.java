@@ -20,6 +20,7 @@ import io.github._hey.order_processing_platform.ordering.domain.model.CustomerId
 import io.github._hey.order_processing_platform.ordering.domain.model.Order;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
+import io.github._hey.order_processing_platform.ordering.domain.model.PaymentMethodId;
 import io.github._hey.order_processing_platform.ordering.domain.model.ProductId;
 import io.github._hey.order_processing_platform.ordering.domain.model.Quantity;
 
@@ -61,6 +62,7 @@ public class CreateOrderService {
 		Order order = Order.create(
 				orderId,
 				CustomerId.of(command.customerId()),
+				PaymentMethodId.of(command.paymentMethodId()),
 				toOrderLines(command.orderLines()),
 				createdAt
 		);

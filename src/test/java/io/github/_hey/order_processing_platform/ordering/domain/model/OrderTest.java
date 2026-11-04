@@ -29,12 +29,14 @@ class OrderTest {
 	void acceptsOrderAndPublishesOrderReceived() {
 		OrderId orderId = OrderId.of("order-001");
 		CustomerId customerId = CustomerId.of("customer-001");
+		PaymentMethodId paymentMethodId = PaymentMethodId.of("payment-method-001");
 		OrderLine orderLine = OrderLine.of(ProductId.of("product-001"), Quantity.of(2));
 
-		Order order = Order.create(orderId, customerId, List.of(orderLine), CREATED_AT);
+		Order order = Order.create(orderId, customerId, paymentMethodId, List.of(orderLine), CREATED_AT);
 
 		assertThat(order.orderId()).isEqualTo(orderId);
 		assertThat(order.customerId()).isEqualTo(customerId);
+		assertThat(order.paymentMethodId()).isEqualTo(paymentMethodId);
 		assertThat(order.orderLines()).containsExactly(orderLine);
 		assertThat(order.status()).isEqualTo(OrderStatus.RECEIVED);
 		assertThat(order.cancellationReason()).isNull();
@@ -105,6 +107,7 @@ class OrderTest {
 				.isInstanceOfSatisfying(PaymentConfirmationRequired.class, event -> {
 					assertThat(event.orderId()).isEqualTo(order.orderId());
 					assertThat(event.customerId()).isEqualTo(order.customerId());
+					assertThat(event.paymentMethodId()).isEqualTo(order.paymentMethodId());
 					assertThat(event.occurredAt()).isEqualTo(OCCURRED_AT);
 				});
 	}
@@ -285,6 +288,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.create(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				null,
 				CREATED_AT
 		))
@@ -297,6 +301,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.create(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(),
 				CREATED_AT
 		))
@@ -309,6 +314,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.create(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				Arrays.asList(OrderLine.of(ProductId.of("product-001"), Quantity.of(1)), null),
 				CREATED_AT
 		))
@@ -323,6 +329,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.create(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(productId, Quantity.of(1)), OrderLine.of(productId, Quantity.of(2))),
 				CREATED_AT
 		))
@@ -335,6 +342,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.create(
 				null,
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				CREATED_AT
 		))
@@ -347,6 +355,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.create(
 				OrderId.of("order-001"),
 				null,
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				CREATED_AT
 		))
@@ -355,10 +364,24 @@ class OrderTest {
 	}
 
 	@Test
+	void orderRequiresPaymentMethodId() {
+		assertThatThrownBy(() -> Order.create(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				null,
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				CREATED_AT
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("paymentMethodId is required");
+	}
+
+	@Test
 	void orderRequiresCreatedAt() {
 		assertThatThrownBy(() -> Order.create(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				null
 		))
@@ -370,11 +393,13 @@ class OrderTest {
 	void reconstructsOrderWithoutPublishingDomainEvents() {
 		OrderId orderId = OrderId.of("order-001");
 		CustomerId customerId = CustomerId.of("customer-001");
+		PaymentMethodId paymentMethodId = PaymentMethodId.of("payment-method-001");
 		OrderLine orderLine = OrderLine.of(ProductId.of("product-001"), Quantity.of(1));
 
 		Order order = Order.reconstruct(
 				orderId,
 				customerId,
+				paymentMethodId,
 				List.of(orderLine),
 				OrderStatus.CONFIRMED,
 				null,
@@ -386,6 +411,7 @@ class OrderTest {
 
 		assertThat(order.orderId()).isEqualTo(orderId);
 		assertThat(order.customerId()).isEqualTo(customerId);
+		assertThat(order.paymentMethodId()).isEqualTo(paymentMethodId);
 		assertThat(order.orderLines()).containsExactly(orderLine);
 		assertThat(order.status()).isEqualTo(OrderStatus.CONFIRMED);
 		assertThat(order.cancellationReason()).isNull();
@@ -401,6 +427,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.reconstruct(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				null,
 				null,
@@ -414,10 +441,29 @@ class OrderTest {
 	}
 
 	@Test
+	void reconstructRequiresPaymentMethodId() {
+		assertThatThrownBy(() -> Order.reconstruct(
+				OrderId.of("order-001"),
+				CustomerId.of("customer-001"),
+				null,
+				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
+				OrderStatus.RECEIVED,
+				null,
+				CREATED_AT,
+				CREATED_AT,
+				null,
+				null
+		))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("paymentMethodId is required");
+	}
+
+	@Test
 	void reconstructRequiresStatusChangedAt() {
 		assertThatThrownBy(() -> Order.reconstruct(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				OrderStatus.RECEIVED,
 				null,
@@ -435,6 +481,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.reconstruct(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				OrderStatus.CANCELLED,
 				null,
@@ -452,6 +499,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.reconstruct(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				OrderStatus.CONFIRMED,
 				null,
@@ -469,6 +517,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.reconstruct(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				OrderStatus.RECEIVED,
 				null,
@@ -486,6 +535,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.reconstruct(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				OrderStatus.CONFIRMED,
 				null,
@@ -503,6 +553,7 @@ class OrderTest {
 		assertThatThrownBy(() -> Order.reconstruct(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				OrderStatus.CANCELLED,
 				CancellationReason.PAYMENT_FAILED,
@@ -554,6 +605,7 @@ class OrderTest {
 		Order sameOrderId = Order.create(
 				order.orderId(),
 				CustomerId.of("customer-002"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-002"), Quantity.of(1))),
 				CREATED_AT
 		);
@@ -568,6 +620,7 @@ class OrderTest {
 		Order differentOrderId = Order.create(
 				OrderId.of("order-002"),
 				order.customerId(),
+				PaymentMethodId.of("payment-method-001"),
 				order.orderLines(),
 				CREATED_AT
 		);
@@ -607,6 +660,7 @@ class OrderTest {
 		Order order = Order.create(
 				OrderId.of("order-001"),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				CREATED_AT
 		);

@@ -28,7 +28,8 @@ public class PaymentConfirmationRequiredPayloadConverter {
 		return new PaymentConfirmationRequest(
 				payload.messageId(),
 				payload.orderId(),
-				payload.customerId()
+				payload.customerId(),
+				payload.paymentMethodId()
 		);
 	}
 
@@ -61,6 +62,9 @@ public class PaymentConfirmationRequiredPayloadConverter {
 		}
 		if (isBlank(payload.customerId())) {
 			throw new PaymentConfirmationRequiredPayloadConversionException("customerId is required");
+		}
+		if (isBlank(payload.paymentMethodId())) {
+			throw new PaymentConfirmationRequiredPayloadConversionException("paymentMethodId is required");
 		}
 	}
 

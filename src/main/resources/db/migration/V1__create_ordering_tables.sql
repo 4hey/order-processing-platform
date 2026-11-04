@@ -1,6 +1,7 @@
 CREATE TABLE orders (
     order_id VARCHAR(100) PRIMARY KEY,
     customer_id VARCHAR(100) NOT NULL,
+    payment_method_id VARCHAR(100) NOT NULL,
     status VARCHAR(50) NOT NULL,
     cancellation_reason VARCHAR(50),
     created_at TIMESTAMP(6) WITH TIME ZONE NOT NULL,

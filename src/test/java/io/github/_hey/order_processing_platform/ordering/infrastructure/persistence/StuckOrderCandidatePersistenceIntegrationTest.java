@@ -339,6 +339,7 @@ class StuckOrderCandidatePersistenceIntegrationTest {
 						INSERT INTO orders (
 						    order_id,
 						    customer_id,
+						    payment_method_id,
 						    status,
 						    cancellation_reason,
 						    created_at,
@@ -347,10 +348,11 @@ class StuckOrderCandidatePersistenceIntegrationTest {
 						    cancelled_at,
 						    version
 						)
-						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 						""",
 				orderId,
 				"customer-001",
+				"payment-method-001",
 				status,
 				cancelledAt == null ? null : "INVENTORY_SHORTAGE",
 				Timestamp.from(CREATED_AT),

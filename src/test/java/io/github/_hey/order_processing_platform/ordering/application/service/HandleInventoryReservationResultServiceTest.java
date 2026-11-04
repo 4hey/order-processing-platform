@@ -31,13 +31,13 @@ import io.github._hey.order_processing_platform.ordering.application.port.Outbox
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxMessageRepository;
 import io.github._hey.order_processing_platform.ordering.application.port.OutboxPayloadSerializer;
 import io.github._hey.order_processing_platform.ordering.application.port.ProcessedMessageRepository;
-import io.github._hey.order_processing_platform.ordering.domain.event.DomainEvent;
 import io.github._hey.order_processing_platform.ordering.domain.model.CancellationReason;
 import io.github._hey.order_processing_platform.ordering.domain.model.CustomerId;
 import io.github._hey.order_processing_platform.ordering.domain.model.Order;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderStatus;
+import io.github._hey.order_processing_platform.ordering.domain.model.PaymentMethodId;
 import io.github._hey.order_processing_platform.ordering.domain.model.ProductId;
 import io.github._hey.order_processing_platform.ordering.domain.model.Quantity;
 
@@ -272,6 +272,7 @@ class HandleInventoryReservationResultServiceTest {
 		Order order = Order.create(
 				orderId,
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(2))),
 				CREATED_AT
 		);
