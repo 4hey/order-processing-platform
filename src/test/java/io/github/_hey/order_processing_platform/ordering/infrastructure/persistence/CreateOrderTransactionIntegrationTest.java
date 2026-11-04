@@ -60,6 +60,7 @@ class CreateOrderTransactionIntegrationTest {
 	void createOrderRollsBackOrderWhenOutboxMessageSaveFails() {
 		assertThatThrownBy(() -> createOrderService.create(new CreateOrderCommand(
 				"customer-001",
+				"payment-method-001",
 				List.of(new CreateOrderCommand.OrderLineCommand("product-001", 1))
 		)))
 				.isInstanceOf(ApplicationException.class)

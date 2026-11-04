@@ -16,9 +16,10 @@ class CreateOrderCommandTest {
 	void createsCreateOrderCommand() {
 		CreateOrderCommand.OrderLineCommand orderLine = new CreateOrderCommand.OrderLineCommand("product-001", 2);
 
-		CreateOrderCommand command = new CreateOrderCommand("customer-001", List.of(orderLine));
+		CreateOrderCommand command = new CreateOrderCommand("customer-001", "payment-method-001", List.of(orderLine));
 
 		assertThat(command.customerId()).isEqualTo("customer-001");
+		assertThat(command.paymentMethodId()).isEqualTo("payment-method-001");
 		assertThat(command.orderLines()).containsExactly(orderLine);
 	}
 
@@ -27,7 +28,7 @@ class CreateOrderCommandTest {
 		CreateOrderCommand.OrderLineCommand orderLine = new CreateOrderCommand.OrderLineCommand("product-001", 2);
 		List<CreateOrderCommand.OrderLineCommand> orderLines = new ArrayList<>();
 		orderLines.add(orderLine);
-		CreateOrderCommand command = new CreateOrderCommand("customer-001", orderLines);
+		CreateOrderCommand command = new CreateOrderCommand("customer-001", "payment-method-001", orderLines);
 
 		orderLines.add(new CreateOrderCommand.OrderLineCommand("product-002", 1));
 
@@ -38,6 +39,7 @@ class CreateOrderCommandTest {
 	void exposesImmutableOrderLines() {
 		CreateOrderCommand command = new CreateOrderCommand(
 				"customer-001",
+				"payment-method-001",
 				List.of(new CreateOrderCommand.OrderLineCommand("product-001", 2))
 		);
 
@@ -49,6 +51,7 @@ class CreateOrderCommandTest {
 	void rejectsNullCustomerId() {
 		assertThatThrownBy(() -> new CreateOrderCommand(
 				null,
+				"payment-method-001",
 				List.of(new CreateOrderCommand.OrderLineCommand("product-001", 2))
 		))
 				.isInstanceOf(ApplicationException.class)
@@ -57,14 +60,14 @@ class CreateOrderCommandTest {
 
 	@Test
 	void rejectsNullOrderLines() {
-		assertThatThrownBy(() -> new CreateOrderCommand("customer-001", null))
+		assertThatThrownBy(() -> new CreateOrderCommand("customer-001", "payment-method-001", null))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("orderLines is required");
 	}
 
 	@Test
 	void rejectsEmptyOrderLines() {
-		assertThatThrownBy(() -> new CreateOrderCommand("customer-001", List.of()))
+		assertThatThrownBy(() -> new CreateOrderCommand("customer-001", "payment-method-001", List.of()))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("orderLines is required");
 	}
@@ -75,7 +78,7 @@ class CreateOrderCommandTest {
 		orderLines.add(new CreateOrderCommand.OrderLineCommand("product-001", 2));
 		orderLines.add(null);
 
-		assertThatThrownBy(() -> new CreateOrderCommand("customer-001", orderLines))
+		assertThatThrownBy(() -> new CreateOrderCommand("customer-001", "payment-method-001", orderLines))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("orderLine is required");
 	}
@@ -85,6 +88,15 @@ class CreateOrderCommandTest {
 		assertThatThrownBy(() -> new CreateOrderCommand.OrderLineCommand(null, 2))
 				.isInstanceOf(ApplicationException.class)
 				.hasMessage("productId is required");
+	}
+
+	@Test
+	void rejectsNullPaymentMethodId() {
+		assertThatThrownBy(() -> new CreateOrderCommand(
+				"customer-001", null, List.of(new CreateOrderCommand.OrderLineCommand("product-001", 2))
+		))
+				.isInstanceOf(ApplicationException.class)
+				.hasMessage("paymentMethodId is required");
 	}
 
 }

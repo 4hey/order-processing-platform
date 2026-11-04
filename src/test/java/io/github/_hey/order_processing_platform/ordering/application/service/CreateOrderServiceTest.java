@@ -31,6 +31,7 @@ import io.github._hey.order_processing_platform.ordering.domain.model.Order;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderStatus;
+import io.github._hey.order_processing_platform.ordering.domain.model.PaymentMethodId;
 import io.github._hey.order_processing_platform.ordering.domain.model.ProductId;
 import io.github._hey.order_processing_platform.ordering.domain.model.Quantity;
 
@@ -63,6 +64,7 @@ class CreateOrderServiceTest {
 				.satisfies(order -> {
 					assertThat(order.orderId()).isEqualTo(ORDER_ID);
 					assertThat(order.customerId()).isEqualTo(CustomerId.of("customer-001"));
+					assertThat(order.paymentMethodId()).isEqualTo(PaymentMethodId.of("payment-method-001"));
 					assertThat(order.orderLines()).containsExactly(
 							OrderLine.of(ProductId.of("product-001"), Quantity.of(2)),
 							OrderLine.of(ProductId.of("product-002"), Quantity.of(1))
@@ -140,6 +142,7 @@ class CreateOrderServiceTest {
 		);
 		CreateOrderCommand command = new CreateOrderCommand(
 				"customer-001",
+				"payment-method-001",
 				List.of(
 						new CreateOrderCommand.OrderLineCommand("product-001", 1),
 						new CreateOrderCommand.OrderLineCommand("product-001", 2)
@@ -166,6 +169,7 @@ class CreateOrderServiceTest {
 		);
 		CreateOrderCommand command = new CreateOrderCommand(
 				"customer-001",
+				"payment-method-001",
 				List.of(new CreateOrderCommand.OrderLineCommand("product-001", 0))
 		);
 
@@ -189,12 +193,37 @@ class CreateOrderServiceTest {
 		);
 		CreateOrderCommand command = new CreateOrderCommand(
 				" ",
+				"payment-method-001",
 				List.of(new CreateOrderCommand.OrderLineCommand("product-001", 1))
 		);
 
 		assertThatThrownBy(() -> service.create(command))
 				.isInstanceOf(DomainException.class)
 				.hasMessage("customerId is required");
+		assertThat(orderRepository.savedOrders).isEmpty();
+		assertThat(outboxMessageRepository.savedMessages).isEmpty();
+	}
+
+	@Test
+	void blankPaymentMethodIdRuleViolationDoesNotSaveOrderOrOutboxMessage() {
+		InMemoryOrderRepository orderRepository = new InMemoryOrderRepository();
+		InMemoryOutboxMessageRepository outboxMessageRepository = new InMemoryOutboxMessageRepository();
+		CreateOrderService service = new CreateOrderService(
+				fixedOrderIdGenerator(),
+				orderRepository,
+				outboxMessageRepository,
+				outboxMessageMapper(),
+				FIXED_CLOCK
+		);
+		CreateOrderCommand command = new CreateOrderCommand(
+				"customer-001",
+				" ",
+				List.of(new CreateOrderCommand.OrderLineCommand("product-001", 1))
+		);
+
+		assertThatThrownBy(() -> service.create(command))
+				.isInstanceOf(DomainException.class)
+				.hasMessage("paymentMethodId is required");
 		assertThat(orderRepository.savedOrders).isEmpty();
 		assertThat(outboxMessageRepository.savedMessages).isEmpty();
 	}
@@ -212,6 +241,7 @@ class CreateOrderServiceTest {
 		);
 		CreateOrderCommand command = new CreateOrderCommand(
 				"customer-001",
+				"payment-method-001",
 				List.of(new CreateOrderCommand.OrderLineCommand(" ", 1))
 		);
 
@@ -322,6 +352,7 @@ class CreateOrderServiceTest {
 	private static CreateOrderCommand createOrderCommand() {
 		return new CreateOrderCommand(
 				"customer-001",
+				"payment-method-001",
 				List.of(
 						new CreateOrderCommand.OrderLineCommand("product-001", 2),
 						new CreateOrderCommand.OrderLineCommand("product-002", 1)

@@ -85,6 +85,6 @@ class PaymentConfirmationSimulatorTest {
 	}
 
 	private static PaymentConfirmationRequest request(String customerId) {
-		return new PaymentConfirmationRequest("request-001", "order-001", customerId);
+		return new PaymentConfirmationRequest("request-001", "order-001", customerId, "payment-method-001");
 	}
 }

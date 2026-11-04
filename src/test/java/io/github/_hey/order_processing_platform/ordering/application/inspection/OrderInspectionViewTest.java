@@ -16,6 +16,7 @@ import io.github._hey.order_processing_platform.ordering.domain.model.Order;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderStatus;
+import io.github._hey.order_processing_platform.ordering.domain.model.PaymentMethodId;
 import io.github._hey.order_processing_platform.ordering.domain.model.ProductId;
 import io.github._hey.order_processing_platform.ordering.domain.model.Quantity;
 
@@ -193,6 +194,7 @@ class OrderInspectionViewTest {
 		return Order.reconstruct(
 				OrderId.of(orderId),
 				CustomerId.of("customer-001"),
+				PaymentMethodId.of("payment-method-001"),
 				List.of(OrderLine.of(ProductId.of("product-001"), Quantity.of(1))),
 				status,
 				null,

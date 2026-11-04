@@ -20,20 +20,21 @@ class PaymentConfirmationRequiredPayloadConverterTest {
 
 		PaymentConfirmationRequest request = converter.convert(message(
 				"""
-						{"messageId":"request-001","orderId":"order-001","customerId":"customer-001","occurredAt":"not-an-instant"}\
+						{"messageId":"request-001","orderId":"order-001","customerId":"customer-001","paymentMethodId":"payment-method-001","occurredAt":"not-an-instant"}\
 						"""
 		));
 
 		assertThat(request.messageId()).isEqualTo("request-001");
 		assertThat(request.orderId()).isEqualTo("order-001");
 		assertThat(request.customerId()).isEqualTo("customer-001");
+		assertThat(request.paymentMethodId()).isEqualTo("payment-method-001");
 	}
 
 	@Test
 	void convertsPayloadWithoutOccurredAt() {
 		PaymentConfirmationRequest request = converter().convert(message(
 				"""
-						{"messageId":"request-001","orderId":"order-001","customerId":"customer-001"}\
+						{"messageId":"request-001","orderId":"order-001","customerId":"customer-001","paymentMethodId":"payment-method-001"}\
 						"""
 		));
 
@@ -54,7 +55,7 @@ class PaymentConfirmationRequiredPayloadConverterTest {
 	void throwsConversionExceptionWhenMessageIdIsMissing() {
 		assertConversionFails(
 				"""
-						{"orderId":"order-001","customerId":"customer-001"}\
+						{"orderId":"order-001","customerId":"customer-001","paymentMethodId":"payment-method-001"}\
 						""",
 				"messageId is required"
 		);
@@ -64,7 +65,7 @@ class PaymentConfirmationRequiredPayloadConverterTest {
 	void throwsConversionExceptionWhenMessageIdIsBlank() {
 		assertConversionFails(
 				"""
-						{"messageId":" ","orderId":"order-001","customerId":"customer-001"}\
+						{"messageId":" ","orderId":"order-001","customerId":"customer-001","paymentMethodId":"payment-method-001"}\
 						""",
 				"messageId is required"
 		);
@@ -74,7 +75,7 @@ class PaymentConfirmationRequiredPayloadConverterTest {
 	void throwsConversionExceptionWhenOrderIdIsMissing() {
 		assertConversionFails(
 				"""
-						{"messageId":"request-001","customerId":"customer-001"}\
+						{"messageId":"request-001","customerId":"customer-001","paymentMethodId":"payment-method-001"}\
 						""",
 				"orderId is required"
 		);
@@ -84,7 +85,7 @@ class PaymentConfirmationRequiredPayloadConverterTest {
 	void throwsConversionExceptionWhenOrderIdIsBlank() {
 		assertConversionFails(
 				"""
-						{"messageId":"request-001","orderId":" ","customerId":"customer-001"}\
+						{"messageId":"request-001","orderId":" ","customerId":"customer-001","paymentMethodId":"payment-method-001"}\
 						""",
 				"orderId is required"
 		);
@@ -94,7 +95,7 @@ class PaymentConfirmationRequiredPayloadConverterTest {
 	void throwsConversionExceptionWhenCustomerIdIsMissing() {
 		assertConversionFails(
 				"""
-						{"messageId":"request-001","orderId":"order-001"}\
+						{"messageId":"request-001","orderId":"order-001","paymentMethodId":"payment-method-001"}\
 						""",
 				"customerId is required"
 		);
@@ -104,9 +105,29 @@ class PaymentConfirmationRequiredPayloadConverterTest {
 	void throwsConversionExceptionWhenCustomerIdIsBlank() {
 		assertConversionFails(
 				"""
-						{"messageId":"request-001","orderId":"order-001","customerId":" "}\
+						{"messageId":"request-001","orderId":"order-001","customerId":" ","paymentMethodId":"payment-method-001"}\
 						""",
 				"customerId is required"
+		);
+	}
+
+	@Test
+	void throwsConversionExceptionWhenPaymentMethodIdIsMissing() {
+		assertConversionFails(
+				"""
+						{"messageId":"request-001","orderId":"order-001","customerId":"customer-001"}\
+						""",
+				"paymentMethodId is required"
+		);
+	}
+
+	@Test
+	void throwsConversionExceptionWhenPaymentMethodIdIsBlank() {
+		assertConversionFails(
+				"""
+						{"messageId":"request-001","orderId":"order-001","customerId":"customer-001","paymentMethodId":" "}\
+						""",
+				"paymentMethodId is required"
 		);
 	}
 

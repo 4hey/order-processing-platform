@@ -36,6 +36,7 @@ import io.github._hey.order_processing_platform.ordering.domain.model.Order;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderLine;
 import io.github._hey.order_processing_platform.ordering.domain.model.OrderStatus;
+import io.github._hey.order_processing_platform.ordering.domain.model.PaymentMethodId;
 import io.github._hey.order_processing_platform.ordering.domain.model.ProductId;
 import io.github._hey.order_processing_platform.ordering.domain.model.Quantity;
 import jakarta.persistence.EntityManager;
@@ -142,6 +143,7 @@ class OrderPersistenceIntegrationTest {
 		Order order = orderRepository.findById(OrderId.of(result.orderId())).orElseThrow();
 		assertThat(order.orderId()).isEqualTo(OrderId.of(result.orderId()));
 		assertThat(order.customerId()).isEqualTo(CustomerId.of("customer-001"));
+		assertThat(order.paymentMethodId()).isEqualTo(PaymentMethodId.of("payment-method-001"));
 		assertThat(order.status()).isEqualTo(OrderStatus.AWAITING_INVENTORY_RESERVATION);
 		assertThat(order.orderLines()).containsExactly(
 				OrderLine.of(ProductId.of("product-001"), Quantity.of(2)),
@@ -251,7 +253,7 @@ class OrderPersistenceIntegrationTest {
 			String customerId,
 			List<CreateOrderCommand.OrderLineCommand> orderLines
 	) {
-		return new CreateOrderCommand(customerId, orderLines);
+		return new CreateOrderCommand(customerId, "payment-method-001", orderLines);
 	}
 
 	@TestConfiguration(proxyBeanMethods = false)

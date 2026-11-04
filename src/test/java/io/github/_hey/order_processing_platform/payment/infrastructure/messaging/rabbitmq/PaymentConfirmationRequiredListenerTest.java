@@ -35,7 +35,8 @@ class PaymentConfirmationRequiredListenerTest {
 		PaymentConfirmationRequest request = new PaymentConfirmationRequest(
 				"request-001",
 				"order-001",
-				"customer-001"
+				"customer-001",
+				"payment-method-001"
 		);
 		PaymentConfirmationResult result = new PaymentConfirmationResult(
 				"payment-confirmation-result:request-001",
