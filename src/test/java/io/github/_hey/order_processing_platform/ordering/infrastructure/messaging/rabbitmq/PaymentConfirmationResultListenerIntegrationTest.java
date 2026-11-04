@@ -261,6 +261,7 @@ class PaymentConfirmationResultListenerIntegrationTest {
 						INSERT INTO orders (
 						    order_id,
 						    customer_id,
+						    payment_method_id,
 						    status,
 						    cancellation_reason,
 						    created_at,
@@ -269,10 +270,11 @@ class PaymentConfirmationResultListenerIntegrationTest {
 						    cancelled_at,
 						    version
 						)
-						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 						""",
 				orderId,
 				"customer-001",
+				"payment-method-001",
 				status,
 				cancellationReason,
 				Timestamp.from(CREATED_AT),
