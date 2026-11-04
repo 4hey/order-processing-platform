@@ -22,13 +22,12 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.RabbitMQContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -46,11 +45,13 @@ class NotificationSimulatorIntegrationTest {
 	private static final String QUEUE_NAME = "notification.order-events.integration.queue";
 
 	@Container
-	private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
+	@ServiceConnection
+	private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
 			DockerImageName.parse("postgres:16-alpine")
 	);
 
 	@Container
+	@ServiceConnection
 	private static final RabbitMQContainer RABBITMQ = new RabbitMQContainer(
 			DockerImageName.parse("rabbitmq:3.13-management-alpine")
 	);
@@ -64,17 +65,6 @@ class NotificationSimulatorIntegrationTest {
 	@Autowired
 	@Qualifier("notificationSimulatorSpy")
 	private NotificationSimulator notificationSimulator;
-
-	@DynamicPropertySource
-	static void registerProperties(DynamicPropertyRegistry registry) {
-		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-		registry.add("spring.datasource.username", POSTGRES::getUsername);
-		registry.add("spring.datasource.password", POSTGRES::getPassword);
-		registry.add("spring.rabbitmq.host", RABBITMQ::getHost);
-		registry.add("spring.rabbitmq.port", RABBITMQ::getAmqpPort);
-		registry.add("spring.rabbitmq.username", RABBITMQ::getAdminUsername);
-		registry.add("spring.rabbitmq.password", RABBITMQ::getAdminPassword);
-	}
 
 	@BeforeEach
 	void setUp() {

@@ -13,13 +13,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -44,7 +43,8 @@ class OutboxMessageProcessorTransactionIntegrationTest {
 	private static final String PAYLOAD = "{\"messageId\":\"message-001\",\"orderId\":\"order-001\",\"orderLines\":[],\"occurredAt\":\"2026-07-27T10:00:00Z\"}";
 
 	@Container
-	private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
+	@ServiceConnection
+	private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
 			DockerImageName.parse("postgres:16-alpine")
 	);
 
@@ -56,13 +56,6 @@ class OutboxMessageProcessorTransactionIntegrationTest {
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
-
-	@DynamicPropertySource
-	static void registerDataSourceProperties(DynamicPropertyRegistry registry) {
-		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-		registry.add("spring.datasource.username", POSTGRES::getUsername);
-		registry.add("spring.datasource.password", POSTGRES::getPassword);
-	}
 
 	@BeforeEach
 	void deleteRows() {
