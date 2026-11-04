@@ -108,7 +108,7 @@ class PaymentConfirmationSimulatorIntegrationTest {
 
 	private void sendRequest(String requestMessageId, String customerId) {
 		String payload = """
-				{"messageId":"%s","orderId":"order-001","customerId":"%s","occurredAt":"2026-07-27T10:00:00Z"}\
+				{"messageId":"%s","orderId":"order-001","customerId":"%s","paymentMethodId":"payment-method-001","occurredAt":"2026-07-27T10:00:00Z"}\
 				""".formatted(requestMessageId, customerId);
 		Message message = MessageBuilder.withBody(payload.getBytes(StandardCharsets.UTF_8))
 				.setContentType(MessageProperties.CONTENT_TYPE_JSON)
