@@ -6,7 +6,7 @@ info:
   description: >
     注文処理を題材としたバックエンドポートフォリオの API 仕様。
     DDD、ドメインイベント、Outbox pattern、RabbitMQ による非同期メッセージング、
-    受信側冪等性、CQRS を意識した設計を示す。
+    受信側冪等性を扱う。
 
 servers:
   - url: http://localhost:8080
@@ -26,11 +26,7 @@ paths:
       description: >
         新しい注文を作成し、商品確保プロセスを開始する。
 
-        この API では、Order 集約の作成、商品確保要求への状態遷移、
-        Order の保存、DomainEvent から変換した OutboxMessage の保存までを行う。
-
-        RabbitMQ への publish は、この API の同期処理内では行わない。
-        commit 後に OutboxPublisher が OutboxMessage を取得し、RabbitMQ へ非同期に publish する。
+        注文の作成完了後、商品確保以降の処理は非同期に進行する。
       requestBody:
         required: true
         description: 作成する注文の内容。
@@ -43,6 +39,7 @@ paths:
                 summary: Create order request
                 value:
                   customerId: "customer-001"
+                  paymentMethodId: "payment-method-001"
                   orderLines:
                     - productId: "product-001"
                       quantity: 2
@@ -93,6 +90,7 @@ components:
       description: 注文作成リクエスト。
       required:
         - customerId
+        - paymentMethodId
         - orderLines
       properties:
         customerId:
@@ -100,6 +98,11 @@ components:
           minLength: 1
           description: 注文を行う顧客の識別子。
           example: "customer-001"
+        paymentMethodId:
+          type: string
+          minLength: 1
+          description: 注文時に選択する支払い方法の識別子。
+          example: "payment-method-001"
         orderLines:
           type: array
           minItems: 1
