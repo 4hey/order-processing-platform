@@ -2,101 +2,190 @@
 
 ## 1. 目的
 
-この文書は、Ordering Context のドメインモデルを、アプリケーション層のユースケース、トランザクション境界、Outbox、RabbitMQ、受信側冪等性、楽観ロック、運用者向け Inspection View に接続するための設計を定義する。
+この文書は、Ordering Context のドメインモデルを、アプリケーション層のユースケース、トランザクション境界、非同期メッセージング、読み取り処理、および運用上の問題検出に接続するための設計を定義する。
 
-`domain-design.md` では、`Order` 集約の状態遷移、不変条件、ドメインイベントを定義した。
+`domain-design.md` では、`Order` 集約の責務、状態遷移、不変条件、ドメインイベント、および顧客・運用者による注文状況確認に関する読み取り要求を定義した。
 
-本書では、それらを利用して、以下をどのように実行するかを扱う。
+本書では、それらを利用して、以下をどのように実現するかを扱う。
 
 - 注文作成
-- 商品確保結果の反映
-- 支払い確認結果の反映
-- 配送対象 DomainEvent の Outbox 保存
-- RabbitMQ への非同期配送
-- 外部結果メッセージの重複検出
-- 外部結果メッセージの矛盾検出
-- invalid message の記録
-- 同一 `Order` に対する並行更新の制御
-- stuck order の検出
-- Query Model / Inspection View への記録
-- 後続処理へのイベント接続
+  - 商品確保結果の反映
+  - 支払い確認結果の反映
+  - 顧客による注文状況確認
+  - 運用者による注文状況、および問題・停滞の確認
+  - 配送対象 DomainEvent の Outbox 保存
+  - RabbitMQ を利用したコンテキスト間の非同期連携
+  - 外部結果メッセージの重複・矛盾・不正の扱い
+  - 同一 `Order` に対する並行更新の制御
+  - stuck order の検出
+  - Inspection View への問題・停滞情報の記録
+  - 注文成立・取消後の後続処理への接続
+
+---
 
 ## 2. 対象範囲
 
-本書で扱うものは以下である。
+本書では、Ordering Context のドメインモデルを実行するために必要なアプリケーション設計を扱う。
 
-- Application Service の責務
-- Application Component の責務
-- Repository interface
-- OrderIdGenerator
-- OutboxMessageIdGenerator
-- OrderInspectionIdGenerator
-- OutboxProcessingTokenGenerator
-- OutboxMessage
-- OutboxMessageMapper
-- OutboxPayloadSerializer
-- OutboxPublisher
-- OutboxMessageProcessingStartProcessor
-- OutboxMessagePublishProcessor
-- StaleOutboxMessageRecoveryProcessor
-- RabbitMQ Listener
-- Result Handler
-- OptimisticLockRetryExecutor
-- ProcessedMessage
-- 受信側冪等性
-- トランザクション境界
-- 外部結果の扱い
-- Query Model / Inspection View の更新契機
-- StuckOrderDetector
-- 後続処理へのイベント接続
-- 後続処理失敗の将来拡張方針
+主な対象は以下である。
 
-本書では以下を詳細には扱わない。
+- Application Service / Application Component の責務と処理の調整
+  - Repository や message broker など、Application 層から外部へ接続するための Port
+  - トランザクション境界、冪等性、並行更新制御、非同期メッセージ配送などのアプリケーション上の整合性設計
+  - Inventory / Payment / Notification Simulator との連携方法
+  - 顧客・運用者向けの注文状況参照、および問題・停滞情報の扱い
 
-- REST API の endpoint 設計
-- DB テーブルの詳細定義
-- RabbitMQ の exchange / queue / routing key の詳細
-- Spring Data JPA の mapping 詳細
-- Docker Compose の詳細
-- 運用者向け確認画面
+本書では、以下の具体的な実装詳細は扱わない。
 
-REST API の仕様は `docs/openapi.yaml` に記載する。
-DB テーブル設計と Query Model / Inspection View の属性は `docs/database-design.md` に記載する。
-RabbitMQ の exchange / queue / routing key、Spring Data JPA の mapping、Docker Compose の詳細は実装時に必要な範囲で扱う。
+- REST API の endpoint、request、response の詳細
+  - DB テーブルおよびカラムの詳細
+  - Spring Data JPA の mapping 詳細
+  - migration SQL
+  - Docker Compose の詳細
+  - 運用者向け画面 UI
+  - 顧客向け画面 UI
+
+REST API の具体的な仕様は `docs/openapi.yaml` で扱う。
+
+DB テーブル、永続化属性、index などの具体的な設計は `docs/database-design.md` で扱う。
+
+RabbitMQ の exchange、queue、routing key については、コンテキスト間の契約や責務を明確にするために本書でも扱う。Spring AMQP による具体的な設定方法は実装で扱う。
+
+---
 
 ## 3. 前提
 
 本プロジェクトは、注文処理を題材としたバックエンドポートフォリオである。
 
-Ordering Context は、本プロジェクトの中心となる実装対象である。
-Ordering Context では、注文作成、商品確保結果の反映、支払い確認結果の反映、Outbox 保存、受信側冪等性、楽観ロックによる並行更新制御、Inspection View への異常記録を実装する。
+`domain-assumptions.md` から `domain-design.md` までは、Inventory Context、Payment Context、Notification Context を含む注文処理の業務上のモデルを扱っている。
 
-Inventory、Payment、Notification は、本格的な独立サービスとしては実装しない。
-初期実装では、単一 Spring Boot アプリケーション内の simulator module として配置する。
+一方、本プロジェクトではすべてのコンテキストを本格的に実装することを目的としない。
 
-ただし、Ordering Context から Inventory / Payment / Notification の処理を直接呼び出さない。
-Ordering Context は Outbox にイベントを保存し、OutboxPublisher が RabbitMQ に publish する。
-Inventory / Payment / Notification simulator は、RabbitMQ の queue を購読して処理する。
+Ordering Context を中心的な実装対象とし、Inventory Context、Payment Context、Notification Context は、Ordering Context との境界および非同期連携を確認するための Simulator として簡略化して実装する。
+
+### 3.1 Ordering Context
+
+Ordering Context では、主に以下を実装する。
+
+- 注文作成
+  - 選択された支払い方法を含む `Order` 集約の管理
+  - 商品確保結果の反映
+  - 支払い確認結果の反映
+  - Outbox による配送予定メッセージの永続化
+  - RabbitMQ を利用した非同期連携
+  - ProcessedMessage による受信側冪等性
+  - 楽観ロックによる同一注文への並行更新制御
+  - 外部結果の矛盾・不正の検出
+  - stuck order の検出
+  - 問題・停滞情報の Inspection View への記録
+  - 顧客および運用者による注文状況確認
+
+Ordering Context は、Inventory、Payment、Notification の内部モデルを直接利用しない。
+
+また、各 Simulator の Application Service を直接呼び出さず、コンテキスト間の連携には RabbitMQ message を利用する。
 
 ```text
 Ordering
   -> Outbox
   -> OutboxPublisher
   -> RabbitMQ
-  -> Inventory / Payment / Notification simulator
+  -> Inventory / Payment / Notification Simulator
 ```
 
-この構成は、単一プロセス構成でありながら、境界間の非同期連携、結果整合性、冪等性、再配送、滞留検出、運用者確認を検証するためのものである。
+Inventory Simulator および Payment Simulator から Ordering Context への結果通知についても RabbitMQ message を利用する。
 
-Query Model / Inspection View は、ポートフォリオ上の重要な設計対象として実装する。
-ただし、画面 UI は実装しない。
-初期実装では、運用者が DB または API から確認できる最小限の Inspection View を実装対象とする。
+---
 
-Inspection View は、`orders` の状態を同期するための非同期 projection ではない。
-初期実装では、処理中に検出した問題を、その処理の transaction 内で `order_inspection_views` に保存する。
+### 3.2 Inventory Simulator
 
-後続処理の成功・失敗を Ordering Context が直接判定する設計にはしない。
-通知や在庫解放などの後続処理結果を Inspection View に反映する場合は、後続処理側 module / BC から結果イベントを返す設計が必要になるため、将来拡張対象とする。
+業務上の Inventory Context は、商品の確保、および必要に応じた確保済み商品の解放を担う。
+
+特に、すべての商品を確保した後に支払い確認に失敗した場合は、確保済み商品を解放する必要がある。
+
+ただし、本プロジェクトの Inventory Simulator では、本格的な在庫管理は実装しない。
+
+初期実装では、以下に限定する。
+
+- `InventoryReservationRequired` を受信する
+  - 商品確保成功または商品確保失敗をシミュレートする
+  - 商品確保結果を Ordering Context へ返す
+  - 在庫数や予約状態を永続化しない
+  - 確保済み商品の解放を実装しない
+
+したがって、支払い確認失敗時に商品解放が必要になるという業務ルールは維持するが、実際の商品解放処理は本プロジェクトの実装対象外とする。
+
+---
+
+### 3.3 Payment Simulator
+
+注文受付時点で、顧客が注文に利用する支払い方法は選択済みであるものとする。
+
+Ordering Context は、注文に対して選択された支払い方法を識別する `PaymentMethodId` を保持し、商品確保成功後の支払い確認に利用する。
+
+Payment Context との連携では、対象注文、対象顧客、および選択された支払い方法を識別できる情報を渡す。
+
+実際の決済処理では、外部決済サービスとの連携や、支払い方法によって追加の顧客操作・認証を要求する場合がある。
+
+ただし、本プロジェクトでは、注文受付時点で支払い方法が利用可能な状態にあり、支払い確認時に追加の顧客操作を必要としないケースのみを扱う。
+
+初期実装の Payment Simulator では、以下に限定する。
+
+- `PaymentConfirmationRequired` を受信する
+  - 対象注文、対象顧客、および選択された支払い方法を識別する
+  - 支払い確認成功または支払い確認失敗をシミュレートする
+  - 支払い確認結果を Ordering Context へ返す
+  - 実際の決済サービスには接続しない
+  - 追加認証を伴う支払いフローは実装しない
+  - 支払い方法の登録・変更・管理は実装しない
+
+支払い確認失敗は、注文成立に必要な支払い上の条件が満たされていないという業務上の結果を表す。
+
+一方、RabbitMQ 障害や一時的なシステム障害など、支払い確認処理を完了できなかったこと自体を支払い確認失敗とは扱わない。
+
+---
+
+### 3.4 Notification Simulator
+
+業務上は、注文成立または注文取消後に、その結果を顧客へ知らせる必要がある。
+
+顧客への連絡成功・失敗によって、成立または取消という注文上の判断は変更しない。
+
+また、顧客への連絡結果を Ordering Context へ連携する必要があるかは、上流のドメイン設計では確定していない。
+
+本プロジェクトの Notification Simulator では、以下に限定する。
+
+- `OrderConfirmed` または `OrderCancelled` を受信する
+  - 対象顧客への連絡をシミュレートする
+  - 実際の email、SMS、push notification などの外部通知サービスには接続しない
+  - 通知状態を永続化しない
+  - Inbox / Outbox を持たない
+  - 通知成功・通知失敗の結果メッセージを Ordering Context へ返さない
+
+初期実装では通知処理を成功扱いとし、ログ出力によってシミュレートする。
+
+これは、顧客への連絡結果を Ordering Context へ返す必要がないという業務判断ではなく、本プロジェクトにおける実装スコープの縮小である。
+
+---
+
+### 3.5 注文状況確認と Inspection View
+
+注文状態の正本は `Order` 集約が管理する。
+
+顧客向け注文状況確認では、顧客が自分の注文の現在状態を確認できるようにする。
+
+運用者向け注文状況確認では、成立済み、取消済み、処理途中を含む対象注文の現在状態を確認できるようにする。
+
+問題または停滞が存在する場合は、それらを運用者が確認できるようにする。
+
+Inspection View は、注文状態の正本を複製するための非同期 projection とはしない。
+
+Inspection View には、非同期処理中に検出した問題や停滞など、運用者が確認すべき情報を記録する。
+
+したがって、正常な注文を含む注文状況確認と、問題・停滞を記録する Inspection View は役割を区別する。
+
+具体的な読み取りモデル、取得 API、および提供する属性は後続の設計で扱う。
+
+---
 
 ## 4. アプリケーション層の責務
 
@@ -105,36 +194,42 @@ Application Service / Application Component は、Controller、RabbitMQ Listener
 Application Service / Application Component の責務は以下である。
 
 - 必要な集約を Repository から取得する
-- `Order` 集約の public method を呼び出す
-- 集約から発生した DomainEvent を取得する
-- 配送対象 DomainEvent を OutboxMessage に変換する
-- Order と OutboxMessage を同一トランザクションで保存する
-- 受信メッセージの重複を検出する
-- 処理済みメッセージを記録する
-- 現在状態と受信結果が矛盾する場合に、注文状態を壊さず Inspection View に記録する
-- invalid message を Inspection View に記録する
-- stuck order を Inspection View に記録する
-- 同一 `Order` に対する並行更新競合を、楽観ロックと再試行制御により扱う
+  - `Order` 集約の public method を呼び出す
+  - 集約から発生した DomainEvent を取得する
+  - 配送対象 DomainEvent を OutboxMessage に変換する
+  - Order と OutboxMessage を同一トランザクションで保存する
+  - 受信メッセージの重複を検出する
+  - 処理済みメッセージを記録する
+  - 現在状態と受信結果が矛盾する場合に、注文状態を壊さず Inspection View に記録する
+  - invalid message を Inspection View に記録する
+  - stuck order を Inspection View に記録する
+  - 同一 `Order` に対する並行更新競合を、楽観ロックと再試行制御により扱う
+  - 注文状況確認要求に応じて、対象注文の現在状態を取得する
+  - 運用者向け注文状況確認では、対象注文に関連する問題・停滞情報を必要に応じて Inspection View から取得する
 
 Application Service は以下を行わない。
 
 - RabbitMQ に直接 publish しない
-- Inventory / Payment / Notification の具象処理を直接呼ばない
-- `Order` 集約の内部状態を直接変更しない
-- 通知結果や商品解放結果を `Order` 集約へ反映しない
-- 後続処理側 module / BC の失敗を直接判定しない
-- メッセージ配送の retry 制御を直接持たない
-- 楽観ロック競合の retry loop を transaction 内部に持たない
+  - Inventory / Payment / Notification の具象処理を直接呼ばない
+  - `Order` 集約の内部状態を直接変更しない
+  - 通知結果や商品解放結果を `Order` 集約へ反映しない
+  - メッセージ配送の retry 制御を直接持たない
+  - 楽観ロック競合の retry loop を transaction 内部に持たない
+  - Inspection View を注文状態の正本として扱わない
+
+---
 
 ## 5. 主要な Application Service / Application Component
 
-初期実装では、以下の Application Service を用意する。
+更新系の主要な Application Service は以下である。
 
 ```text
 CreateOrderService
 HandleInventoryReservationResultService
 HandlePaymentConfirmationResultService
 ```
+
+注文状況確認については、顧客向けと運用者向けで必要な情報が異なるため、それぞれの参照要求を Application 層で調整する。
 
 また、外部 result message の処理では、Application Service の外側に handler と retry executor を置く。
 
@@ -154,15 +249,21 @@ OrderInspectionRepository
 
 `CreateOrderService` は、顧客からの注文作成要求を処理する。
 
+注文作成要求には、少なくとも以下を含める。
+
+- 顧客ID
+  - 注文行
+  - 選択された支払い方法を識別するID
+
 責務は以下である。
 
 - `OrderIdGenerator` で `OrderId` を生成する
-- `Order.create(...)` で注文を作成する
-- `order.requestInventoryReservation(...)` を呼び出す
-- `OrderRepository` で Order を保存する
-- `order.pullDomainEvents()` で DomainEvent を取得する
-- 配送対象 DomainEvent を OutboxMessage に変換する
-- `OutboxMessageRepository` で OutboxMessage を保存する
+  - `Order.create(...)` で注文を作成する
+  - `order.requestInventoryReservation(...)` を呼び出す
+  - `OrderRepository` で Order を保存する
+  - `order.pullDomainEvents()` で DomainEvent を取得する
+  - 配送対象 DomainEvent を OutboxMessage に変換する
+  - `OutboxMessageRepository` で OutboxMessage を保存する
 
 処理フローは以下である。
 
@@ -183,7 +284,10 @@ CreateOrderService
 RabbitMQ への配送は、commit 後に OutboxPublisher が別処理として行う。
 
 `Order.create(...)` により `OrderReceived` が発生しても、初期実装では OutboxMessage に変換しない。
-注文作成ユースケースでは、同一トランザクション内で `InventoryReservationRequired` まで発生させるため、外部 module / simulator への配送対象は `InventoryReservationRequired` とする。
+
+注文作成ユースケースでは、同一トランザクション内で `InventoryReservationRequired` まで発生させるため、外部 Simulator への配送対象は `InventoryReservationRequired` とする。
+
+---
 
 ### 5.2 HandleInventoryReservationResultService
 
@@ -196,20 +300,25 @@ InventoryReservationSucceeded
 InventoryReservationFailed
 ```
 
+`InventoryReservationFailed` は、注文に必要な商品を必要数量分確保できなかったという業務上の結果を表す。
+
+Inventory Simulator の処理自体を完了できなかった場合や、RabbitMQ などの技術的な問題によって結果を取得できなかった場合を `InventoryReservationFailed` として扱わない。
+
 責務は以下である。
 
 - 受信メッセージの `messageId` を確認する
-- `ProcessedMessageRepository` で処理済みか確認する
-- 未処理であれば対象 Order を取得する
-- 成功の場合は `order.markItemsReserved(...)` を呼び出す
-- 失敗の場合は `order.cancelDueToInventoryShortage(...)` を呼び出す
-- Order を保存する
-- 発生した DomainEvent のうち、配送対象のものを OutboxMessage として保存する
-- `ProcessedMessage` を保存する
-- 状態に合わない結果であれば、Order を変更せず `CONFLICTING_MESSAGE` として Inspection View に記録する
-- message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する
+  - `ProcessedMessageRepository` で処理済みか確認する
+  - 未処理であれば対象 Order を取得する
+  - 成功の場合は `order.markItemsReserved(...)` を呼び出す
+  - 失敗の場合は `order.cancelDueToInventoryShortage(...)` を呼び出す
+  - Order を保存する
+  - 発生した DomainEvent のうち、配送対象のものを OutboxMessage として保存する
+  - `ProcessedMessage` を保存する
+  - 状態に合わない結果であれば、Order を変更せず `CONFLICTING_MESSAGE` として Inspection View に記録する
+  - message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する
 
 この Application Service は、1回分の業務処理を1 transaction として実行する。
+
 楽観ロック競合の retry loop はこの Service 内には持たない。
 
 成功時の処理フローは以下である。
@@ -227,8 +336,11 @@ InventoryReservationSucceeded
   -> commit
 ```
 
-`order.markItemsReserved(...)` により `ItemsReserved` と `PaymentConfirmationRequired` が発生する場合、初期実装で OutboxMessage に変換するのは `PaymentConfirmationRequired` のみである。
-`ItemsReserved` は Ordering Context 内部の状態変化を表す事実であり、外部 module / simulator へ配送する必要がないためである。
+商品確保成功を反映した結果として `ItemsReserved` と `PaymentConfirmationRequired` が発生する場合、初期実装で OutboxMessage に変換するのは `PaymentConfirmationRequired` のみである。
+
+`ItemsReserved` は Ordering Context 内部で発生した業務上の事実であり、外部 Simulator へ配送する必要がないためである。
+
+`PaymentConfirmationRequired` では、注文に保持されている選択済みの支払い方法を識別できる必要がある。
 
 失敗時の処理フローは以下である。
 
@@ -249,6 +361,8 @@ InventoryReservationFailed
 
 この場合、Application Service は `CONFLICTING_MESSAGE` として Inspection View に記録する。
 
+---
+
 ### 5.3 HandlePaymentConfirmationResultService
 
 `HandlePaymentConfirmationResultService` は、Payment Simulator から返ってきた支払い確認結果を Ordering Context に反映する。
@@ -260,20 +374,25 @@ PaymentConfirmationSucceeded
 PaymentConfirmationFailed
 ```
 
+`PaymentConfirmationFailed` は、注文成立に必要な支払い上の条件が満たされていなかったという業務上の結果を表す。
+
+Payment Simulator の処理自体を完了できなかった場合や、RabbitMQ などの技術的な問題によって結果を取得できなかった場合を `PaymentConfirmationFailed` として扱わない。
+
 責務は以下である。
 
 - 受信メッセージの `messageId` を確認する
-- `ProcessedMessageRepository` で処理済みか確認する
-- 未処理であれば対象 Order を取得する
-- 成功の場合は `order.confirmPayment(...)` を呼び出す
-- 失敗の場合は `order.cancelDueToPaymentFailure(...)` を呼び出す
-- Order を保存する
-- 発生した DomainEvent のうち、配送対象のものを OutboxMessage として保存する
-- `ProcessedMessage` を保存する
-- 状態に合わない結果であれば、Order を変更せず `CONFLICTING_MESSAGE` として Inspection View に記録する
-- message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する
+  - `ProcessedMessageRepository` で処理済みか確認する
+  - 未処理であれば対象 Order を取得する
+  - 成功の場合は `order.confirmPayment(...)` を呼び出す
+  - 失敗の場合は `order.cancelDueToPaymentFailure(...)` を呼び出す
+  - Order を保存する
+  - 発生した DomainEvent のうち、配送対象のものを OutboxMessage として保存する
+  - `ProcessedMessage` を保存する
+  - 状態に合わない結果であれば、Order を変更せず `CONFLICTING_MESSAGE` として Inspection View に記録する
+  - message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する
 
 この Application Service は、1回分の業務処理を1 transaction として実行する。
+
 楽観ロック競合の retry loop はこの Service 内には持たない。
 
 成功時の処理フローは以下である。
@@ -291,6 +410,10 @@ PaymentConfirmationSucceeded
   -> commit
 ```
 
+支払い確認成功により注文が成立した場合、`OrderConfirmed` が発生する。
+
+`OrderConfirmed` は Notification Simulator へ配送し、顧客への成立連絡をシミュレートする。
+
 失敗時の処理フローは以下である。
 
 ```text
@@ -306,14 +429,43 @@ PaymentConfirmationFailed
   -> commit
 ```
 
-支払い確認失敗により注文が取消された場合、`OrderCancelled` が発生する。
+支払い確認失敗により注文が取り消された場合、`OrderCancelled` が発生する。
 
-在庫解放や顧客通知は、`Order` 集約から直接要求しない。
+`OrderCancelled` は Notification Simulator へ配送し、顧客への取消連絡をシミュレートする。
 
-`OrderCancelled` を RabbitMQ に publish し、Notification Simulator が後続処理を判断する。
-将来、Inventory module に在庫予約状態と在庫解放処理を導入する場合は、Inventory 側も `OrderCancelled` を購読して補償処理を判断する。
+また、業務上は支払い確認失敗時に確保済み商品の解放が必要である。
 
-### 5.4 Result Handler
+ただし、本プロジェクトの Inventory Simulator は在庫予約状態を保持しないため、商品解放処理は実装しない。
+
+---
+
+### 5.4 注文状況参照
+
+注文状況参照は、注文状態を変更しない読み取り処理として扱う。
+
+顧客向け注文状況確認では、対象注文を取得し、顧客が自分の注文の現在状態を確認できるようにする。
+
+運用者向け注文状況確認では、対象注文の現在状態を取得する。
+
+さらに、対象注文について未解決の問題または停滞が Inspection View に記録されている場合は、その情報も取得できるようにする。
+
+注文の現在状態は `Order` が正本であり、Inspection View から注文状態を復元しない。
+
+処理途中の注文がどこまで進んでいるかは `OrderStatus` によって表現する。
+
+```text
+RECEIVED
+AWAITING_INVENTORY_RESERVATION
+AWAITING_PAYMENT_CONFIRMATION
+CONFIRMED
+CANCELLED
+```
+
+顧客向け・運用者向けに具体的にどの属性を返すか、および REST API の形式は後続の設計で扱う。
+
+---
+
+### 5.5 Result Handler
 
 `InventoryReservationResultHandler` と `PaymentConfirmationResultHandler` は、RabbitMQ Listener から呼び出される application component である。
 
@@ -334,9 +486,12 @@ PaymentConfirmationResultListener
 ```
 
 Result Handler は業務状態遷移を判断しない。
+
 業務状態遷移は Application Service と `Order` 集約に委譲する。
 
-### 5.5 OptimisticLockRetryExecutor
+---
+
+### 5.6 OptimisticLockRetryExecutor
 
 `OptimisticLockRetryExecutor` は、同一 `Order` に対する並行更新競合を扱うための application component である。
 
@@ -347,6 +502,7 @@ Result Handler は業務状態遷移を判断しない。
 `OptimisticLockRetryExecutor` は、楽観ロック競合が発生した場合に、最大試行回数の範囲で Application Service を再実行する。
 
 最大試行回数は application property で設定する。
+
 未指定時の default は `3` とする。
 
 例:
@@ -367,9 +523,11 @@ OptimisticLockRetryExecutor
 `OptimisticLockRetryExecutor` 自体は transaction を持たない。
 
 Application Service は1回分の処理を1 transaction として実行する。
+
 そのため、retry ごとに新しい transaction で最新の `Order` を取得し直す。
 
 楽観ロック競合そのものは、業務的な矛盾ではない。
+
 業務的な矛盾かどうかは、retry 後に最新の `Order` 状態を取得し、その result message を受け入れられるかどうかで判断する。
 
 retry 後に、最新の `Order` 状態が result message を受け入れられない場合は、`CONFLICTING_MESSAGE` として Inspection View に記録する。
@@ -383,10 +541,10 @@ retry 後に、最新の `Order` 状態が result message を受け入れられ�
 そのため、楽観ロック最大 retry 超過時には以下を行わない。
 
 - `Order` の更新
-- OutboxMessage の保存
-- `ProcessedMessage` の保存
-- Inspection View への記録
-- `CONFLICTING_MESSAGE` としての記録
+  - OutboxMessage の保存
+  - `ProcessedMessage` の保存
+  - Inspection View への記録
+  - `CONFLICTING_MESSAGE` としての記録
 
 対象 transaction は rollback されるため、`Order`、OutboxMessage、ProcessedMessage、Inspection View は更新されない。
 
@@ -402,6 +560,8 @@ retry 後に、最新の `Order` 状態が result message を受け入れられ�
 
 結果として `Order` が中間状態に留まり続けた場合は、`StuckOrderDetector` が `STUCK_ORDER` として検出する。
 
+---
+
 ## 6. Repository と Port
 
 ### 6.1 OrderRepository
@@ -411,14 +571,18 @@ retry 後に、最新の `Order` 状態が result message を受け入れられ�
 ```java
 public interface OrderRepository {
     Optional<Order> findById(OrderId orderId);
+
     List<Order> findStuckOrderCandidates(
         Collection<OrderStatus> statuses,
         Instant cutoff,
         int limit
     );
+
     void save(Order order);
 }
 ```
+
+`findById(...)` は、更新系 Application Service における集約取得だけでなく、注文状況参照にも利用する。
 
 `OrderRepository` は ID 採番を行わない。
 
@@ -427,6 +591,8 @@ ID 採番は `OrderIdGenerator` の責務とする。
 永続化実装では、同一 `Order` への並行更新を検出するため、`orders.version` による楽観ロックを利用する。
 
 楽観ロックの詳細なカラム定義は `docs/database-design.md` に記載する。
+
+---
 
 ### 6.2 OrderIdGenerator
 
@@ -440,9 +606,9 @@ public interface OrderIdGenerator {
 
 `Order` 集約は `OrderId` の生成方法を知らない。
 
-初期実装では UUID または ULID を利用する。
+初期実装では UUID を利用する。
 
-将来的に Snowflake 方式や外部ID発行サービスへ差し替え可能にする。
+---
 
 ### 6.3 OutboxMessageIdGenerator
 
@@ -460,6 +626,8 @@ OutboxMessage は ID の生成方法を知らない。
 
 初期実装では UUID を利用する。
 
+---
+
 ### 6.4 OrderInspectionIdGenerator
 
 `OrderInspectionIdGenerator` は Inspection View ID を生成する。
@@ -473,6 +641,8 @@ public interface OrderInspectionIdGenerator {
 `OrderInspectionView` は ID の生成方法を知らない。
 
 初期実装では UUID を利用する。
+
+---
 
 ### 6.5 OutboxProcessingTokenGenerator
 
@@ -488,6 +658,8 @@ OutboxMessage は token の生成方法を知らない。
 
 初期実装では UUID を利用する。
 
+---
+
 ### 6.6 OutboxMessageRepository
 
 `OutboxMessageRepository` は、OutboxMessage の取得および永続化を担う Application Port である。
@@ -495,9 +667,16 @@ OutboxMessage は token の生成方法を知らない。
 ```java
 public interface OutboxMessageRepository {
     void saveAll(List<OutboxMessage> messages);
+
     List<OutboxMessage> findPendingMessages(int limit);
-    List<OutboxMessage> findStaleProcessingMessages(Instant threshold, int limit);
+
+    List<OutboxMessage> findStaleProcessingMessages(
+        Instant threshold,
+        int limit
+    );
+
     void save(OutboxMessage message);
+
     boolean saveIfProcessingTokenMatches(
         OutboxMessage message,
         String expectedProcessingToken
@@ -505,8 +684,11 @@ public interface OutboxMessageRepository {
 }
 ```
 
-OutboxMessage は、配送対象 DomainEvent を RabbitMQ に publish するための永続化モデルである。
+OutboxMessage は、配送対象 DomainEvent を RabbitMQ に publish するために保存するメッセージ配送予定情報である。
+
 `saveIfProcessingTokenMatches(...)` は、publish 結果を保存しようとしている処理が、現在 DB 上で `PROCESSING` として管理されている処理と同じであることを `processingToken` で確認するために使う。
+
+---
 
 ### 6.7 ProcessedMessageRepository
 
@@ -515,6 +697,7 @@ OutboxMessage は、配送対象 DomainEvent を RabbitMQ に publish するた�
 ```java
 public interface ProcessedMessageRepository {
     boolean exists(String messageId, String consumerName);
+
     void save(ProcessedMessage processedMessage);
 }
 ```
@@ -522,11 +705,14 @@ public interface ProcessedMessageRepository {
 同一の `(messageId, consumerName)` が存在する場合、そのメッセージは重複配送として扱う。
 
 `ProcessedMessage` は status を持つ処理キューではない。
+
 `processed_messages` にレコードが存在すること自体が、その consumer による処理済みを意味する。
+
+---
 
 ### 6.8 OrderInspectionRepository
 
-`OrderInspectionRepository` は、運用者向け Inspection View の保存、重複確認、解決可能な STUCK_ORDER の検索を担う。
+`OrderInspectionRepository` は、Inspection View の保存、同一 issue の重複確認、および解消確認対象となる `STUCK_ORDER` の検索を担う。
 
 ```java
 public interface OrderInspectionRepository {
@@ -557,14 +743,20 @@ STUCK_ORDER
 ```
 
 `OrderInspectionRepository` は `Order` 集約の Repository ではない。
-これは Query Model / Inspection View を保存するための Repository である。
-`findResolvableStuckOrders` は、現在の `orders.status` が検出時の `order_status` と異なる未解決 STUCK_ORDER を、`detected_at` の古い順に最大 `limit` 件取得する。
-永続化実装では PostgreSQL の native query と `FOR UPDATE SKIP LOCKED` を使い、取得した `order_inspection_views` 行のロックを解決トランザクションの終了まで保持する。
-他 transaction がロック中の行は待機せずスキップし、取得件数には含めない。
+
+これは、非同期処理中に検出した問題・停滞を Inspection View として記録し、STUCK_ORDER がすでに解消しているかを確認し、解消済みへ更新するための Repository である。
+
+`findResolvableStuckOrders(...)` は、現在の注文状態が検出時の状態から変化している未解決 `STUCK_ORDER` を、検出時刻の古いものから最大 `limit` 件取得する。
+
+取得した `STUCK_ORDER` は、`StuckOrderResolutionProcessor` が現在の Order 状態を確認し、解消済みとして更新する。
+
+複数の Detector が並行実行された場合でも、同じ `STUCK_ORDER` を同時に処理しないよう永続化実装側で排他制御する。
+
+---
 
 ### 6.9 Stuck order candidate search
 
-`OrderRepository` は、`StuckOrderDetector` が滞留候補を batch 取得するための最小限の検索 port を持つ。
+`OrderRepository` は、`StuckOrderDetector` が滞留候補を batch 取得するための最小限の検索 Port を持つ。
 
 ```java
 List<Order> findStuckOrderCandidates(
@@ -574,19 +766,24 @@ List<Order> findStuckOrderCandidates(
 );
 ```
 
-Application 層の port には JPA 固有型を露出させない。
-永続化実装では、対象 status、`status_changed_at < cutoff`、同じ注文・現在 status に対する未解決 `STUCK_ORDER` の不存在によって候補を検索し、`status_changed_at` の古い順に最大 `limit` 件を返す。
-PostgreSQL の native query で `LIMIT :limit FOR UPDATE SKIP LOCKED` を適用し、取得した `orders` 行のロックを Inspection View 保存後の検出トランザクション終了まで保持する。
-他 transaction がロック中の行は待機せずスキップし、取得件数には含めない。
+検索対象は、指定された status にあり、現在の状態へ遷移してから cutoff より長く経過している注文とする。
 
-Application 層の port と Infrastructure 層の Spring Data repository は、取得上限を `int limit` として受け取る。
+ただし、現在の status に対する未解決の `STUCK_ORDER` がすでに記録されている注文は、重複記録を避けるため検索対象から除外する。
 
-対象となる status は Application 層で管理し、検索 port に渡す。
+候補は滞留時間の長いものから最大 `limit` 件取得する。
+
+取得した候補は `StuckOrderDetectionProcessor` が確認し、`STUCK_ORDER` として Inspection View に記録する。
+
+複数の Detector が並行実行された場合でも、同じ候補を同時に処理しないよう永続化実装側で排他制御する。
+
+対象となる status は Application 層で管理し、検索 Port に渡す。
 
 ```text
 AWAITING_INVENTORY_RESERVATION
 AWAITING_PAYMENT_CONFIRMATION
 ```
+
+---
 
 ## 7. Outbox pattern
 
@@ -608,11 +805,7 @@ Order は更新されたが、対応するイベントが publish されない
 
 OutboxMessage は PostgreSQL に保存する。
 
-```text
-orders
-order_lines
-outbox_messages
-```
+Order の永続化と OutboxMessage の保存は同一データベース上で行い、Application Service の同一トランザクションで更新する。
 
 OutboxMessage の主な属性は以下である。
 
@@ -637,21 +830,24 @@ lastError
 初期状態は `PENDING` とする。
 
 処理開始時に `PROCESSING` に更新し、`processingStartedAt` と `processingToken` を設定する。
-`processingToken` は、処理開始ごとに発行する token であり、publish 結果を保存する際の fencing に利用する。
+
+`processingToken` は、古い配送処理の結果によって新しい処理状態が上書きされることを防ぐために利用する。
 
 RabbitMQ に publish 成功後、`PUBLISHED` に更新し、`processingStartedAt` と `processingToken` を `null` に戻す。
+
 この状態更新は、処理開始時に取得した `processingToken` と DB 上の `processingToken` が一致する場合だけ成功する。
 
 publish 失敗時は publish 失敗として記録する。
+
 再試行可能な publish 失敗では `PENDING` に戻し、`processingStartedAt` と `processingToken` を `null` に戻して、次回以降の scheduled 実行で再試行できるようにする。
 
-publishFailureCount が上限に達した場合、`FAILED` に更新し、`processingStartedAt` と `processingToken` を `null` に戻した上で Inspection View に `OUTBOX_PUBLISH_FAILED` として記録する。
+`publishFailureCount` が上限に達した場合、`FAILED` に更新し、`processingStartedAt` と `processingToken` を `null` に戻した上で Inspection View に `OUTBOX_PUBLISH_FAILED` として記録する。
 
 ### 7.1 OutboxMessage に変換する DomainEvent
 
 DomainEvent のすべてを OutboxMessage に変換するわけではない。
 
-OutboxMessage に変換するのは、外部 module / simulator へ配送する必要がある DomainEvent のみである。
+OutboxMessage に変換するのは、外部 Simulator へ配送する必要がある DomainEvent のみである。
 
 初期実装で OutboxMessage に変換する DomainEvent は以下である。
 
@@ -670,84 +866,114 @@ ItemsReserved
 ```
 
 `OrderReceived` は注文を受け付けた事実である。
+
 ただし、注文作成ユースケース内で `InventoryReservationRequired` まで進むため、初期実装では外部配送しない。
 
 `ItemsReserved` は商品確保成功を Ordering Context 内で反映した事実である。
-ただし、外部 module / simulator へさらに配送する必要はない。
+
+ただし、外部 Simulator へさらに配送する必要はない。
+
 次に外部配送すべきイベントは `PaymentConfirmationRequired` である。
+
+---
 
 ## 8. OutboxPublisher
 
-`OutboxPublisher` は、OutboxMessage の復旧、処理開始、配送処理を順に起動する orchestration component である。
-RabbitMQ への実際の publish は、`OutboxMessagePublisher` port の infrastructure 実装が担当する。
+`OutboxPublisher` は、OutboxMessage の配送を進めるために、以下の Processor を順に呼び出す orchestration component である。
+
+- `StaleOutboxMessageRecoveryProcessor`  
+  一定時間 `PROCESSING` のままになっている OutboxMessage を `PENDING` に戻し、再び配送可能な状態にする
+  - `OutboxMessageProcessingStartProcessor`  
+    `PENDING` の OutboxMessage を取得し、`processingToken` を設定して `PROCESSING` に更新する
+  - `OutboxMessagePublishProcessor`  
+    `PROCESSING` の OutboxMessage を RabbitMQ へ配送し、その結果を保存する
+
+`OutboxPublisher` 自身は OutboxMessage の状態更新や RabbitMQ への publish を直接行わず、それぞれを担当する Processor を呼び出す。
+
+RabbitMQ への publish は `OutboxMessagePublishProcessor` から `OutboxMessagePublisher` Port を介して行う。
+
+Infrastructure 層では、`RabbitMqOutboxMessagePublisher` が `OutboxMessagePublisher` を実装し、RabbitMQ への実際の publish を行う。
 
 初期実装では、Spring の `@Scheduled` による polling 型 publisher とする。
-`@Scheduled` は `OutboxPublisherScheduler` に付与し、`OutboxPublisher` 自体には transaction boundary を置かない。
-transaction boundary は、意味のある application operation を表す各 Processor に置く。
+
+`@Scheduled` は `OutboxPublisherScheduler` に付与し、`OutboxPublisher` 自体にはトランザクション境界を置かない。
+
+OutboxMessage の再配送可能化、`PENDING` から `PROCESSING` への状態更新、および publish 結果の保存は、それぞれを担当する Processor が独立したトランザクションで実行する。
 
 ```text
 OutboxPublisherScheduler
   -> OutboxPublisher を定期実行
 
 OutboxPublisher
-  -> stale PROCESSING の復旧を起動
-  -> PENDING の処理開始を起動
-  -> PROCESSING の OutboxMessage を1件ずつ publish に渡す
+  -> StaleOutboxMessageRecoveryProcessor
+     -> 一定時間 PROCESSING のままになっている OutboxMessage を取得
+     -> processingStartedAt と processingToken を null に戻す
+     -> PENDING に戻す
+     -> 保存する
 
-StaleOutboxMessageRecoveryProcessor
-  -> stale PROCESSING の OutboxMessage を取得
-  -> processingStartedAt と processingToken を null に戻す
-  -> PENDING に戻す
-  -> 保存する
+  -> OutboxMessageProcessingStartProcessor
+     -> 処理開始可能な PENDING の OutboxMessage を取得
+     -> processingToken を発行する
+     -> PROCESSING に更新する
+     -> 保存する
 
-OutboxMessageProcessingStartProcessor
-  -> 処理開始可能な PENDING の OutboxMessage を取得
-  -> processingToken を発行する
-  -> PROCESSING に更新する
-  -> 保存する
+  -> OutboxMessagePublishProcessor
+     -> OutboxMessagePublisher を介して RabbitMQ に publish
+     -> 成功したら processingToken が一致する場合だけ PUBLISHED に更新
+     -> 再試行可能な失敗なら processingToken が一致する場合だけ publishFailureCount / lastError を更新して PENDING に戻す
+     -> publishFailureCount が上限に達したら processingToken が一致する場合だけ FAILED に更新
+     -> FAILED の保存に成功した場合だけ OUTBOX_PUBLISH_FAILED として Inspection View に記録
 
-OutboxMessagePublishProcessor
-  -> RabbitMQ に publish
-  -> 成功したら processingToken が一致する場合だけ PUBLISHED に更新
-  -> 再試行可能な失敗なら processingToken が一致する場合だけ publishFailureCount / lastError を更新して PENDING に戻す
-  -> publishFailureCount が上限に達したら processingToken が一致する場合だけ FAILED に更新
-  -> FAILED の保存に成功した場合だけ OUTBOX_PUBLISH_FAILED として Inspection View に記録
+OutboxMessagePublisher
+  -> Infrastructure 実装が RabbitMQ への publish を実行
 ```
 
-Application Service は RabbitMQ に直接 publish しない。
+publish に失敗した OutboxMessage は、再試行上限に達するまで、次回以降の scheduled 実行で再試行する。
 
-OutboxPublisher は Application Service の外側にある配送担当である。
+`PROCESSING` のまま一定時間が経過した OutboxMessage は、処理が途中で停止した可能性があるものとして `PENDING` に戻し、再び配送対象とする。
 
-publish に失敗した OutboxMessage は、上限に達するまで次回以降の scheduled 実行で再試行する。
+これにより、RabbitMQ への publish には成功したものの、`PUBLISHED` への状態更新前に process が停止した場合でも、後続の scheduled 実行で再配送できる。
 
-`PROCESSING` のまま一定時間を超えた OutboxMessage は stale とみなし、次回以降の OutboxPublisher 実行で `PENDING` に戻す。
-この復旧は、RabbitMQ publish 成功後に `PUBLISHED` 保存前の process crash が発生した場合にも再配送を可能にする。
-そのため、配送保証は at-least-once であり、重複配送は consumer 側の冪等性で扱う。
+このため、メッセージ配送は at-least-once となり、同じ message が複数回配送される可能性がある。
 
-`processingToken` は stale recovery と publish result update の競合を fencing する。
-publish 中の message が timeout を超えて stale recovery により `PENDING` に戻り、別の処理試行として再び `PROCESSING` になった場合、古い publisher が後から `PUBLISHED` や `FAILED` を保存して新しい処理試行の状態を上書きしてはならない。
-そのため、OutboxMessagePublishProcessor は処理開始時点の `processingToken` を保持し、`OutboxMessageRepository.saveIfProcessingTokenMatches(...)` により、DB 上の token が一致する場合だけ状態を保存する。
-token が一致しない場合、その publish 処理の保存結果は採用せず、現在の DB 状態を優先する。
+重複配送は consumer 側の冪等性によって扱う。
 
-再試行上限に達した OutboxMessage は `FAILED` として記録し、Query Model / Inspection View では運用者確認対象として表示する。
+一方、`PROCESSING` の OutboxMessage を `PENDING` に戻して再処理した場合、以前の配送処理が遅れて完了し、その結果によって新しい処理の状態を上書きする可能性がある。
+
+これを防ぐため、OutboxMessage の処理開始ごとに `processingToken` を発行する。
+
+`OutboxMessagePublishProcessor` は処理開始時の `processingToken` を保持し、publish 結果を保存するときに `OutboxMessageRepository.saveIfProcessingTokenMatches(...)` を使用する。
+
+DB 上の `processingToken` が処理開始時の token と一致する場合だけ、`PUBLISHED`、`PENDING`、または `FAILED` への状態更新を保存する。
+
+token が一致しない場合は、その配送処理より後に別の処理が開始されているものとして、古い処理結果による状態更新を行わない。
+
+再試行上限に達した OutboxMessage は `FAILED` として記録し、Inspection View では運用者確認対象として扱う。
 
 `OutboxPublisher` は `Order` 集約の状態を変更しない。
 
-本プロジェクトでは、Outbox pattern の基本的な目的である「Order 更新とメッセージ配送予定の永続化を同一トランザクションで行うこと」に加えて、配送失敗を運用者確認対象として記録することを示す。
+本プロジェクトでは、Outbox pattern により Order の更新とメッセージ配送予定の保存を同一トランザクションで行うとともに、配送が継続できなくなった場合はその情報を運用者が確認できるようにする。
 
-Infrastructure 層では、処理開始対象や復旧対象の選択を PostgreSQL の `FOR UPDATE SKIP LOCKED` で実現する。
-ただし Application 層の port と processor は、その排他制御方式を知らない。
-RabbitMQ publish 中には、処理開始対象選択時の row lock を保持しない。
+Infrastructure 層では、複数の OutboxPublisher が並行して動作する場合でも同じ OutboxMessage を同時に処理しないよう、処理対象の取得に PostgreSQL の `FOR UPDATE SKIP LOCKED` を使用する。
+
+この排他制御は Infrastructure 層で実現し、Application 層の Port や Processor には PostgreSQL 固有の仕組みを露出させない。
+
+RabbitMQ への publish 中は、処理対象を取得した際の行ロックを保持しない。
+
+---
 
 ## 9. RabbitMQ 連携
 
 RabbitMQ は、境界間の非同期メッセージ配送に利用する message broker である。
 
 RabbitMQ では、producer が message を exchange に publish する。
+
 exchange は routing key と binding に基づいて、message を queue に配送する。
-consumer は queue を購読し、RabbitMQ は購読中の consumer に message を deliver する。
+
+consumer は queue を購読し、RabbitMQ は購読中の consumer に message を配送する。
 
 consumer が処理に成功して ack を返すと、RabbitMQ は message を処理済みとして削除する。
+
 consumer が処理中に停止した場合や ack を返せなかった場合、RabbitMQ は ack されていない message を再配送する可能性がある。
 
 RabbitMQ は message の配送を担うが、業務処理や永続化処理は行わない。
@@ -755,21 +981,22 @@ RabbitMQ は message の配送を担うが、業務処理や永続化処理は�
 RabbitMQ は以下を行わない。
 
 - OutboxMessage を自動的に読み取らない
-- ProcessedMessage を自動的に保存しない
-- Order の状態遷移を判断しない
-- 業務ルールを判断しない
-- Inspection View を更新しない
+  - ProcessedMessage を自動的に保存しない
+  - Order の状態遷移を判断しない
+  - 業務ルールを判断しない
+  - Inspection View を更新しない
 
 Outbox と RabbitMQ の間は `OutboxPublisher` が接続する。
 
-RabbitMQ と Ordering Context の application layer の間は `RabbitMQ Listener` と result handler が接続する。
-RabbitMQ Listener は consumer として queue を購読し、受信した message を command / DTO に変換して result handler を呼び出す。
+RabbitMQ と Ordering Context の Application 層の間は `RabbitMQ Listener` と Result Handler が接続する。
 
-外部 result message の場合、result handler は `OptimisticLockRetryExecutor` 経由で Application Service を実行する。
+RabbitMQ Listener は consumer として queue を購読し、受信した message を command / DTO に変換して Result Handler を呼び出す。
 
-RabbitMQ は、Ordering Context から外部 simulator への message 配送と、外部 simulator から Ordering Context への result message 配送の両方に利用する。
+外部 result message の場合、Result Handler は `OptimisticLockRetryExecutor` 経由で Application Service を実行する。
 
-Ordering Context から外部 simulator への配送:
+RabbitMQ は、Ordering Context から外部 Simulator への message 配送と、外部 Simulator から Ordering Context への result message 配送の両方に利用する。
+
+Ordering Context から外部 Simulator への配送:
 
 ```text
 OutboxMessage
@@ -777,13 +1004,13 @@ OutboxMessage
   -> RabbitMQ Exchange
   -> RabbitMQ Queue
   -> Simulator Listener
-  -> Simulator module
+  -> Simulator
 ```
 
-外部 simulator から Ordering Context への結果通知:
+外部 Simulator から Ordering Context への結果通知:
 
 ```text
-Simulator module
+Simulator
   -> RabbitMQ Exchange
   -> RabbitMQ Queue
   -> Ordering RabbitMQ Listener
@@ -848,54 +1075,74 @@ Binding
   -> Consumer が所有し、宣言する
 ```
 
-Ordering Context は publisher として、durable な `ordering.events` を宣言する。
+初期実装では、ここで宣言する exchange と queue は、RabbitMQ の再起動後も定義が保持される設定とする。
 
-Inventory Simulator は consumer として、durable な `inventory.inventory-reservation-required.queue` を宣言し、`ordering.events` の `inventory.reservation.required` に binding する。
-`ordering.events` は Ordering Context が所有するため、Inventory Simulator は exchange 名を参照するだけで宣言しない。
+Ordering Context は publisher として、`ordering.events` を宣言する。
 
-Inventory Simulator は publisher として、durable な `inventory.events` を宣言する。
+Inventory Simulator は、Ordering Context からの商品確保要求を受信する consumer である。
 
-Notification Simulator は consumer として、durable な `notification.order-events.queue` を宣言する。
-この queue は `ordering.events` の `order.confirmed` と `order.cancelled` に binding する。
-`ordering.events` は Ordering Context が所有するため、Notification Simulator は exchange 名を参照するだけで宣言しない。
-Notification Simulator は今回 publisher ではないため、Notification 所有の exchange や result message は持たない。
+- `inventory.inventory-reservation-required.queue` を宣言する
+  - この queue を `ordering.events` の `inventory.reservation.required` に binding する
+  - `ordering.events` は Ordering Context が所有するため、Inventory Simulator では宣言しない
 
-Ordering Context は consumer として、次の durable queue と binding を宣言する。
+また、Inventory Simulator は商品確保結果の publisher として `inventory.events` を宣言する。
+
+Payment Simulator は、Ordering Context からの支払い確認要求を受信する consumer である。
+
+- `payment.payment-confirmation-required.queue` を宣言する
+  - この queue を `ordering.events` の `payment.confirmation.required` に binding する
+  - `ordering.events` は Ordering Context が所有するため、Payment Simulator では宣言しない
+
+また、Payment Simulator は支払い確認結果の publisher として `payment.events` を宣言する。
+
+Notification Simulator は、注文成立・取消イベントを受信する consumer である。
+
+- `notification.order-events.queue` を宣言する
+  - この queue を `ordering.events` の `order.confirmed` と `order.cancelled` に binding する
+  - `ordering.events` は Ordering Context が所有するため、Notification Simulator では宣言しない
+
+Notification Simulator は初期実装では publisher ではないため、Notification が所有する exchange は持たない。
+
+Ordering Context は、Inventory Simulator と Payment Simulator から結果を受信する consumer として、次の queue と binding を宣言する。
 
 - `ordering.inventory-reservation-results.queue` を `inventory.events` の `inventory.reservation.succeeded` / `inventory.reservation.failed` に binding する
-- `ordering.payment-confirmation-results.queue` を `payment.events` の `payment.confirmation.succeeded` / `payment.confirmation.failed` に binding する
+  - `ordering.payment-confirmation-results.queue` を `payment.events` の `payment.confirmation.succeeded` / `payment.confirmation.failed` に binding する
 
-`inventory.events` は Inventory 側の publisher が所有し、`payment.events` は Payment 側の publisher が所有する。
-そのため、Ordering Context はこれらの exchange 名を consumer 側 topology として参照するが、exchange 自体は宣言しない。
+`inventory.events` は Inventory Simulator が publisher として所有し、`payment.events` は Payment Simulator が publisher として所有する。
+
+そのため、Ordering Context は consumer としてこれらの exchange を参照するが、exchange 自体は宣言しない。
 
 Topology の定義値は各 module の境界内に持つ。
+
 同じ exchange 名や routing key が publisher 側と consumer 側の双方に必要な場合でも、別 module の Java 定義クラスを共有しない。
 
 例えば `inventory.reservation.succeeded` は、Inventory 側では publish contract として定義し、Ordering 側では consume contract として独立して定義する。
 
+---
+
 ## 10. RabbitMQ Listener
 
-RabbitMQ Listener は、queue から message を受信し、対応する handler または Application Service を呼び出す。
+RabbitMQ Listener は、queue から message を受信し、対応する Handler または Application Service を呼び出す。
 
-外部 result message の場合、Listener は Application Service を直接呼び出さず、result handler を呼び出す。
+外部 result message の場合、Listener は Application Service を直接呼び出さず、Result Handler を呼び出す。
 
 Listener の責務は薄く保つ。
 
 Listener が行うことは以下である。
 
 - RabbitMQ message を受信する
-- message payload を application service 用の command / message object に変換する
-- 外部 result message の場合は result handler を呼び出す
-- その他の単純な simulator message の場合は、対応する simulator component を呼び出す
+  - message payload を Application Service 用の command / message object に変換する
+  - 外部 result message の場合は Result Handler を呼び出す
+  - Simulator が受信する message の場合は、対応する Simulator component を呼び出す
 
 Listener が行わないことは以下である。
 
 - `Order` 集約を直接操作しない
-- トランザクション境界を複雑に持たない
-- 冪等性判定を自分で完結しない
-- 業務状態遷移を判断しない
-- Inspection View の issue 判定を自分で完結しない
-- 楽観ロック競合の retry loop を持たない
+  - トランザクション境界を持たない
+  - 冪等性判定を自分で完結しない
+  - 業務状態遷移を判断しない
+  - Inspection View の issue 判定を自分で完結しない
+  - 楽観ロック競合の retry loop を持たない
 
 例:
 
@@ -933,11 +1180,22 @@ payload の基本項目は以下である。
 ```
 
 `InventoryReservationFailed` では、Ordering Context は商品確保失敗の詳細理由を利用しない。
+
 商品確保失敗という事実を `INVENTORY_SHORTAGE` として注文取消に反映するため、result payload に `failureReason` が含まれていても application command には持ち込まない。
+
 そのため、`failureReason` が欠落または blank であっても `INVALID_MESSAGE` とはしない。
 
-`messageId` を取得できる invalid message は `INVALID_MESSAGE` として記録し、同じ message の再処理を避けるため `ProcessedMessage` も保存する。
-`messageId` 自体を取得できない message は、永続的な issue key を構成できないため、初期実装では記録せず破棄する。
+`InventoryReservationFailed` は商品を必要数量分確保できなかったという業務結果にのみ使用する。
+
+Inventory Simulator 側で一時的な技術障害が発生し、商品確保処理を完了できなかった場合は、inventory.reservation.failed として結果を返さない。
+
+必須項目の欠落や payload の形式不正などにより業務処理できない場合でも、`messageId` を取得できる message は `INVALID_MESSAGE` として Inspection View に記録する。
+
+また、同じ message の再処理を避けるため、`ProcessedMessage` も保存する。
+
+`messageId` を取得できない場合は、同じ message を識別して重複記録や再処理を防げない。
+
+そのため、初期実装では Inspection View や `ProcessedMessage` には保存せず、message を破棄する。
 
 Payment confirmation result message でも、RabbitMQ の routing key により結果種別を判定する。
 
@@ -956,20 +1214,33 @@ payload の基本項目は以下である。
 }
 ```
 
-`PaymentConfirmationFailed` では、Ordering Context は支払い失敗の詳細理由を利用しない。
+`PaymentConfirmationFailed` では、Ordering Context は支払い確認失敗の詳細理由を利用しない。
+
 支払い確認失敗という事実を `PAYMENT_FAILED` として注文取消に反映するため、result payload に `failureReason` が含まれていても application command には持ち込まない。
+
 そのため、`failureReason` が欠落または blank であっても `INVALID_MESSAGE` とはしない。
 
-`messageId` を取得できる invalid message は `INVALID_MESSAGE` として記録し、同じ message の再処理を避けるため `ProcessedMessage` も保存する。
-`messageId` 自体を取得できない message は、永続的な issue key を構成できないため、初期実装では記録せず破棄する。
+`PaymentConfirmationFailed` は、注文成立に必要な支払い上の条件が満たされなかったという業務結果にのみ使用する。
+
+Payment Simulator 側で一時的な技術障害が発生し、支払い確認処理を完了できなかった場合は、`payment.confirmation.failed` として結果を返さない。
+
+必須項目の欠落や payload の形式不正などにより業務処理できない場合でも、`messageId` を取得できる message は `INVALID_MESSAGE` として Inspection View に記録する。
+
+また、同じ message の再処理を避けるため、`ProcessedMessage` も保存する。
+
+`messageId` を取得できない場合は、同じ message を識別して重複記録や再処理を防げない。
+
+そのため、初期実装では Inspection View や `ProcessedMessage` には保存せず、message を破棄する。
+
+---
 
 ## 11. Inbox pattern / ProcessedMessage
 
 本プロジェクトでは、受信側の冪等性を確保するために、Inbox pattern の考え方に基づく処理済み記録を利用する。
 
-ただし、初期実装では受信メッセージ全体を永続キューとして管理しない。
+ただし、初期実装では受信した message 本体を永続化して処理状態を管理する Inbox は実装しない。
 
-受信メッセージの処理済み記録として `processed_messages` を保存する。
+受信メッセージの処理済み記録として `processed_messages` のみを保存する。
 
 `ProcessedMessage` は以下を持つ。
 
@@ -982,6 +1253,7 @@ processedAt
 ```
 
 `aggregateId` は対象集約IDを表す。
+
 対象注文を特定できない invalid message では `null` とする。
 
 同一の `(messageId, consumerName)` がすでに存在する場合、その message は重複配送として扱う。
@@ -1001,10 +1273,14 @@ else:
 これは注文の業務状態ではなく、メッセージ処理の技術的記録である。
 
 `ProcessedMessage` は status を持たない。
+
 `processed_messages` にレコードが存在すること自体が「その consumer により処理済みである」ことを意味する。
 
 楽観ロック競合などにより transaction が rollback された場合、`ProcessedMessage` は保存されない。
+
 処理が完了していない message を処理済みとして記録しないためである。
+
+---
 
 ## 12. トランザクション境界
 
@@ -1020,14 +1296,16 @@ OutboxMessage 保存
 処理順序は以下である。
 
 ```text
-Order.create
-order.requestInventoryReservation
+Order.create(...)
+order.requestInventoryReservation(...)
 OrderRepository.save(order)
 OutboxMessageRepository.saveAll(deliverableEvents)
 commit
 ```
 
 RabbitMQ への publish は、このトランザクション内では行わない。
+
+---
 
 ### 12.2 商品確保結果反映
 
@@ -1054,6 +1332,8 @@ ProcessedMessage 保存
 commit
 ```
 
+---
+
 ### 12.3 支払い確認結果反映
 
 支払い確認結果の反映では、以下を同一トランザクションで行う。
@@ -1079,15 +1359,30 @@ ProcessedMessage 保存
 commit
 ```
 
-### 12.4 楽観ロック競合
+---
+
+### 12.4 注文状況参照
+
+顧客向け・運用者向けの注文状況参照は、注文状態を変更しない読み取り処理である。
+
+顧客向け参照では、対象 Order の現在状態を取得する。
+
+運用者向け参照では、対象 Order の現在状態を取得し、必要に応じて対象注文に関連する未解決の Inspection View を取得する。
+
+これらの処理では、OutboxMessage や ProcessedMessage を作成しない。
+
+---
+
+### 12.5 楽観ロック競合
 
 同一 `Order` に対する複数の result message が並行して処理される可能性がある。
 
 楽観ロック競合の retry は、Application Service の外側に置く `OptimisticLockRetryExecutor` で制御する。
 
-RabbitMQ Listener は result message ごとの handler を呼び出し、handler は `OptimisticLockRetryExecutor` 経由で Application Service を実行する。
+RabbitMQ Listener は result message ごとの Handler を呼び出し、Handler は `OptimisticLockRetryExecutor` 経由で Application Service を実行する。
 
 Application Service は1回分の処理を1 transaction として実行する。
+
 そのため、retry ごとに最新の `Order` を取得し直す。
 
 楽観ロック競合が発生した transaction は rollback される。
@@ -1108,19 +1403,21 @@ ProcessedMessage 保存
 commit
 ```
 
-最大試行回数を超えても楽観ロック競合が解消しない場合の扱いは、`5.5 OptimisticLockRetryExecutor` に記載する。
+最大試行回数を超えても楽観ロック競合が解消しない場合の扱いは、`5.6 OptimisticLockRetryExecutor` に記載する。
 
-### 12.5 Invalid message
+---
+
+### 12.6 Invalid message
 
 message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する。
 
 例:
 
 - 必須項目が欠落している
-- message type が未知である
-- payload の形式が不正である
-- 対象 orderId が存在しない
-- 数量などの値が不正である
+  - message type が未知である
+  - payload の形式が不正である
+  - 対象 orderId が存在しない
+  - 値オブジェクトを生成できない値が含まれている
 
 `messageId` と `consumerName` を取得できる場合は、同一 message の再処理を避けるために `ProcessedMessage` も保存する。
 
@@ -1135,37 +1432,48 @@ Invalid message 受信
 
 この場合、Inspection View に記録するために必要な識別情報も不足するため、初期実装では永続的な issue 記録の対象外とする。
 
-同じ message が即時再配送ループに入ることを避けるため、RabbitMQ listener container では listener 例外時に requeue しない設定とする。
+同じ message が例外発生後に即座に再配送され続けることを避けるため、RabbitMQ Listener の処理で例外が発生した場合は、その message を requeue しない設定とする。
 
 初期実装では、このケース専用の dead-letter exchange / dead-letter queue は設定しない。
 
 そのため、識別情報を取得できない invalid message は、初期実装では破棄される。
 
-### 12.6 Outbox publish
+---
 
-OutboxPublisher は、注文作成や外部結果反映とは別トランザクションで動作する。
+### 12.7 Outbox publish
+
+OutboxPublisher の処理は、注文作成や外部結果反映とは別のトランザクションで実行する。
+
+また、OutboxPublisher 自体はトランザクション境界を持たず、それぞれの Processor が独立したトランザクションで処理を行う。
 
 ```text
 TX1 StaleOutboxMessageRecoveryProcessor
-  stale PROCESSING OutboxMessage 取得
+  一定時間 PROCESSING のままになっている OutboxMessage を取得
   processingStartedAt / processingToken を null に戻す
   PENDING に戻す
+  保存する
 
 TX2 OutboxMessageProcessingStartProcessor
-  PENDING OutboxMessage 取得
-  processingToken 発行
-  PROCESSING に更新
+  処理開始可能な PENDING の OutboxMessage を取得
+  processingToken を発行する
+  PROCESSING に更新する
+  保存する
 
 TX3.. OutboxMessagePublishProcessor
-  PROCESSING OutboxMessage ごとに RabbitMQ publish
-  processingToken が一致する場合だけ publish 結果を保存
-  成功時は PUBLISHED に更新
+  PROCESSING の OutboxMessage を1件ずつ RabbitMQ に publish
+  processingToken が一致する場合だけ publish 結果を保存する
+  成功時は PUBLISHED に更新する
+  再試行可能な失敗時は PENDING に戻す
+  再試行上限に達した場合は FAILED に更新する
 ```
 
-publish 失敗時は、OutboxMessage に publish 失敗を記録する。
-再試行可能な場合は `PENDING` に戻し、`processingStartedAt` と `processingToken` を `null` に戻す。
+RabbitMQ への publish は `OutboxMessagePublishProcessor` の処理中に行うが、処理対象を取得した際の行ロックは publish 中には保持しない。
 
-publishFailureCount が上限に達した場合は、以下を行う。
+publish 失敗時は、`publishFailureCount` を増加させ、`lastError` に失敗内容を記録する。
+
+再試行上限に達していない場合は `PENDING` に戻し、`processingStartedAt` と `processingToken` を `null` に戻す。
+
+`publishFailureCount` が再試行上限に達した場合は、OutboxMessage の `FAILED` への更新と Inspection View への記録を同一トランザクションで行う。
 
 ```text
 OutboxMessage を FAILED に更新
@@ -1175,33 +1483,43 @@ OrderInspectionView を OUTBOX_PUBLISH_FAILED として保存
 commit
 ```
 
-### 12.7 Stuck order の検出
+---
 
-`StuckOrderDetector` は orchestration のみを担当し、transaction は持たない。
-STUCK_ORDER の解決と新規検出は、それぞれ別 processor の別トランザクションで実行する。
-各 processor は、候補検索に `FOR UPDATE SKIP LOCKED` を使用し、取得した行のロックを同じ transaction 内の保存・commit まで保持する。
-解決では `order_inspection_views` 行、検出では `orders` 行をロックする。
-複数 Detector が並行実行された場合は、ロック中の候補をスキップしてほかの候補を処理する。
+### 12.8 Stuck order の検出
+
+`StuckOrderDetector` は orchestration のみを担当し、トランザクション境界を持たない。
+
+既存の `STUCK_ORDER` がすでに解消していることの確認と、新たな `STUCK_ORDER` の検出は、それぞれ別の Processor が独立したトランザクションで実行する。
+
+各 Processor は、候補検索に `FOR UPDATE SKIP LOCKED` を使用し、取得した行のロックを同じトランザクション内の保存処理が完了するまで保持する。
+
+既存の `STUCK_ORDER` の確認では `order_inspection_views` の候補行を、新規検出では `orders` の候補行をロックする。
+
+複数の Detector が並行実行された場合は、他のトランザクションがロックしている候補をスキップし、別の候補を処理する。
 
 ```text
 StuckOrderDetector.detect()
   -> StuckOrderResolutionProcessor.resolveResolvableStuckOrders()
-     BEGIN
-     解決可能な STUCK_ORDER を解決バッチで検索・行ロック
-     resolved = true と resolved_at を保存
-     COMMIT
+     -> 現在の Order 状態が検出時から変化している未解決 STUCK_ORDER を取得
+     -> resolved = true と resolvedAt を保存
+
   -> StuckOrderDetectionProcessor.recordNewStuckOrders()
-     BEGIN
-     同じ注文・現在 status の未解決 STUCK_ORDER が存在しない stuck Order を検出バッチで検索・行ロック
-     OrderInspectionView を保存
-     COMMIT
+     -> 一定時間以上、中間状態に留まっている Order を取得
+     -> 現在の status に対する未解決 STUCK_ORDER が存在しないことを確認
+     -> OrderInspectionView を保存
 ```
 
-StuckOrderDetector は Order の状態を変更しない。
-STUCK_ORDER は Order 状態の正本ではなく、運用者向け Inspection View である。
-Order 更新処理側に STUCK_ORDER を同期的に解決する処理は持たせない。
-ただし検出処理が取得した `orders` 行はロックされるため、その行に対する Order 更新は検出トランザクション終了まで待機し得る。
-Detector と Order 更新が並行した結果、一時的に古い未解決 STUCK_ORDER が残ることは許容し、後続の Detector 実行で現在の Order 状態を確認して resolved へ収束させる。
+`StuckOrderDetector` は `Order` の状態を変更しない。
+
+`STUCK_ORDER` は Order 状態の正本ではなく、運用者向け Inspection View に記録する問題・停滞情報である。
+
+Order の状態更新時に、対応する `STUCK_ORDER` を同期的に解消済みへ更新する処理は行わない。
+
+そのため、Detector と Order 更新が並行した場合、一時的に現在の Order 状態と一致しない未解決 `STUCK_ORDER` が残ることを許容する。
+
+後続の Detector 実行時に現在の Order 状態を確認し、すでに停滞状態ではなくなっている `STUCK_ORDER` を解消済みへ更新する。
+
+---
 
 ## 13. 外部結果の重複・矛盾・不正
 
@@ -1210,50 +1528,62 @@ Detector と Order 更新が並行した結果、一時的に古い未解決 STU
 同一の `(messageId, consumerName)` が `processed_messages` に存在する場合、重複メッセージとして扱う。
 
 この場合、注文状態は変更しない。
-重複メッセージは、通常は Inspection View の issue として記録しない。
 
-理由は、RabbitMQ などの message broker では再配送が発生しうるためである。
-同じ message を安全に skip できることが受信側冪等性の目的であり、重複そのものは運用者確認対象ではない。
+重複メッセージは、通常は Inspection View に運用上の問題として記録しない。
+
+RabbitMQ などの message broker では、同じ message が再配送される可能性があるためである。
+
+受信側では、再配送された同じ message を安全に処理せず終了できるようにすることで冪等性を確保する。
+
+そのため、重複メッセージ自体は運用者の確認対象とはしない。
+
+---
 
 ### 13.2 状態に合わない結果
 
-`Order` 集約は、現在状態に対して許可された結果のみ反映する。
+`Order` 集約は、現在の状態で受け入れ可能な結果のみを反映する。
 
-例えば、以下は許可しない。
+例えば、以下の結果は受け入れない。
 
-- 取消済み注文に後から商品確保成功を反映する
-- 取消済み注文に後から支払い成功を反映する
-- 成立済み注文に後から支払い失敗を反映する
+- 取消済み注文に対する商品確保成功
+  - 取消済み注文に対する支払い確認成功
+  - 成立済み注文に対する支払い確認失敗
 
-このような結果を受け取った場合、`Order` 集約は `DomainException` を発生させる。
+このように現在の `Order` 状態と整合しない結果を受け取った場合、`Order` 集約は `DomainException` を発生させる。
 
-Application Service は、この例外を単なるシステムエラーとして扱わず、矛盾する外部結果または状態不一致として `CONFLICTING_MESSAGE` に記録する。
+Application Service はこれを単なるシステムエラーとは扱わず、外部から受信した結果と現在の `Order` 状態が矛盾しているものとして、Inspection View に `CONFLICTING_MESSAGE` を記録する。
 
-このとき、Order の状態は変更しない。
+この場合、`Order` の状態は変更しない。
 
-### 13.3 Invalid message
+---
 
-`INVALID_MESSAGE` は、message として処理できない入力を表す。
+### 13.3 処理できないメッセージ
 
-例:
+必須項目の欠落や payload の形式不正などにより、業務処理に利用できない message は `INVALID_MESSAGE` として扱う。
+
+例えば、以下のような場合が該当する。
 
 - 必須項目が欠落している
-- message type が未知である
-- payload の形式が不正である
-- 対象 orderId が存在しない
-- 値オブジェクトを生成できない値が含まれている
+  - message type が未知である
+  - payload の形式が不正である
+  - 対象の orderId が存在しない
+  - 値オブジェクトを生成できない値が含まれている
+
+このような message を受信した場合、注文状態には反映せず、Inspection View に `INVALID_MESSAGE` を記録する。
 
 `CONFLICTING_MESSAGE` との違いは以下である。
 
 ```text
 CONFLICTING_MESSAGE
-  message 形式は正しい
-  ただし現在の Order 状態と矛盾する
+  message 自体は業務処理に利用できる
+  ただし、現在の Order 状態と結果が矛盾している
 
 INVALID_MESSAGE
-  message 形式・必須項目・参照先が不正
-  そもそも業務処理として反映できない
+  message の形式、必須項目、参照先などに問題があり
+  業務処理に利用できない
 ```
+
+---
 
 ### 13.4 楽観ロック競合
 
@@ -1261,26 +1591,29 @@ INVALID_MESSAGE
 
 これは、受信 result message が業務的に矛盾していることを意味しない。
 
-そのため、楽観ロック競合を即座に `CONFLICTING_MESSAGE` として Inspection View に記録しない。
+そのため、楽観ロック競合が発生した場合は Application Service を再実行し、最新の `Order` 状態で result message を再度処理する。
 
-`CONFLICTING_MESSAGE` として扱うのは、最新の `Order` 状態を取得し直した後でも、受信 result message を業務的に受け入れられない場合である。
+最新の `Order` 状態でも result message を受け入れられない場合に、初めて `CONFLICTING_MESSAGE` として扱う。
 
 ```text
 楽観ロック競合
-  -> 並行更新競合
-  -> retry 対象
-  -> それ自体は Inspection View の issue ではない
+  -> 同一 Order に対する一時的な並行更新競合
+  -> retry して最新の Order 状態で再処理する
+  -> それ自体は Inspection View に記録しない
 
 CONFLICTING_MESSAGE
-  -> 最新の Order 状態と result message の業務的な矛盾
-  -> Inspection View に記録する
+  -> 最新の Order 状態でも result message を受け入れられない
+  -> Order の状態は変更しない
+  -> Inspection View に CONFLICTING_MESSAGE を記録する
 ```
 
-楽観ロック競合時の retry 制御、および最大試行回数超過時の扱いは、`5.5 OptimisticLockRetryExecutor` に記載する。
+楽観ロック競合時の retry 制御、および最大試行回数超過時の扱いは、`5.6 OptimisticLockRetryExecutor` に記載する。
+
+---
 
 ### 13.5 Stuck order
 
-`STUCK_ORDER` は、一定時間以上、中間状態に留まり、次の result message が返ってきていない注文を表す。
+`STUCK_ORDER` は、一定時間以上、中間状態に留まっている注文を表す。
 
 対象となる代表的な状態は以下である。
 
@@ -1291,148 +1624,177 @@ AWAITING_PAYMENT_CONFIRMATION
 
 `STUCK_ORDER` は、受信 message の矛盾や不正を表すものではない。
 
-これは、非同期処理のどこかで処理が止まっている可能性を表す運用上の検出結果である。
+非同期処理のどこかで後続処理が進んでいない可能性を示す、運用上の検出結果である。
 
-`STUCK_ORDER` は Order 集約の状態を変更しない。
+原因としては、要求 message の配送失敗、Simulator 側の処理停止、result message の配送失敗や処理失敗などが考えられる。
+
+`STUCK_ORDER` は `Order` 集約の状態を変更しない。
+
 運用者確認対象として Inspection View に記録する。
 
 具体的な検出条件、threshold、処理フローは `16. StuckOrderDetector` に記載する。
 
+---
+
 ## 14. 後続処理への接続
 
-`OrderConfirmed` と `OrderCancelled` は、後続処理の起点となる。
+`OrderConfirmed` と `OrderCancelled` は、Ordering Context で発生した業務上の事実である。
 
-ただし、`Order` 集約は通知依頼や在庫解放依頼を直接表現しない。
+本プロジェクトでは、これらを Notification Simulator への連携に利用する。
+
+支払い確認失敗によって注文を取り消した場合、業務上は確保済み商品の解放が必要である。
+
+ただし、本プロジェクトでは Inventory Simulator が在庫予約状態を保持しないため、商品解放処理は実装しない。
 
 ### 14.1 注文成立後
 
-`OrderConfirmed` が publish された場合、Notification Simulator が購読し、顧客通知をシミュレートする。
+`OrderConfirmed` が発生した場合、Outbox を経由して RabbitMQ に publish し、Notification Simulator が購読して顧客への連絡をシミュレートする。
 
 ```text
 OrderConfirmed
-  -> Ordering Outbox
-  -> ordering.events
-  -> order.confirmed
-  -> notification.order-events.queue
+  -> OutboxMessage
+  -> OutboxPublisher
+  -> exchange: ordering.events
+     routing key: order.confirmed
+  -> queue: notification.order-events.queue
   -> Notification Simulator
 ```
 
-通知成功・通知失敗は、`Order` 集約の状態を変更しない。
+顧客への連絡成功・失敗は、`Order` 集約の状態を変更しない。
 
-Notification Simulator は `messageId`、`orderId`、`customerId` を受け取り、INFO log に顧客通知のシミュレーション結果を出力する。常に成功扱いとし、実際の email・SMS・外部 notification provider には接続しない。
-database persistence、Inbox、Outbox、duplicate elimination は持たないため、RabbitMQ の at-least-once delivery により再配送された message は再度 log を出力する。
-初期実装では result message、`NotificationSucceeded`、`NotificationFailed` を publish しない。そのため、通知失敗を `FOLLOW_UP_PROCESS_FAILED` として記録する処理は実装しない。
+Notification Simulator は `messageId`、`orderId`、`customerId` を受け取り、INFOログに顧客への連絡のシミュレーション結果を出力する。
+
+初期実装では常に成功扱いとし、実際の email、SMS、push notification などの外部通知サービスには接続しない。
+
+DBへの永続化、Inbox、Outbox、重複排除は行わないため、RabbitMQ の at-least-once delivery により再配送された message は再度ログを出力する。
+
+初期実装では、通知成功・通知失敗を表す result message は publish しない。
+
+---
 
 ### 14.2 注文取消後
 
-`OrderCancelled` が publish された場合、Notification Simulator が購読し、顧客通知をシミュレートする。
+`OrderCancelled` が発生した場合、Outbox を経由して RabbitMQ に publish し、Notification Simulator が購読して顧客への連絡をシミュレートする。
 
 ```text
 OrderCancelled
-  -> Ordering Outbox
-  -> ordering.events
-  -> order.cancelled
-  -> notification.order-events.queue
+  -> OutboxMessage
+  -> OutboxPublisher
+  -> exchange: ordering.events
+     routing key: order.cancelled
+  -> queue: notification.order-events.queue
   -> Notification Simulator
 ```
 
-Inventory Simulator は在庫予約状態を永続化しないため、初期実装では `OrderCancelled` を購読せず、在庫解放処理も実装しない。
+Notification Simulator は `messageId`、`orderId`、`customerId` を受け取り、INFOログに顧客への取消連絡のシミュレーション結果を出力する。
 
-Notification Simulator は取消通知も INFO log でシミュレートし、常に成功扱いとする。`NotificationFailed` と `FOLLOW_UP_PROCESS_FAILED` の連携は将来拡張とする。
+初期実装では常に成功扱いとし、実際の email、SMS、push notification などの外部通知サービスには接続しない。
 
-### 14.3 FOLLOW_UP_PROCESS_FAILED の扱い
+DBへの永続化、Inbox、Outbox、重複排除は行わないため、RabbitMQ の at-least-once delivery により再配送された message は再度ログを出力する。
 
-`FOLLOW_UP_PROCESS_FAILED` は、注文成立後または注文取消後に起動される後続処理が失敗したことを表す。
+初期実装では、通知成功・通知失敗を表す result message は publish しない。
 
-例:
+支払い確認失敗による注文取消の場合、業務上は確保済み商品の解放が必要である。
 
-- `OrderConfirmed` を受信した後の顧客通知失敗
-- `OrderCancelled` を受信した後の顧客通知失敗
-- 将来、Inventory module に在庫予約状態と在庫解放処理を導入した場合の、確保済み商品解放失敗
+ただし、Inventory Simulator は在庫予約状態を保持しないため、本プロジェクトでは商品解放を実装しない。
 
-これらの失敗は、Ordering Context が直接判定するものではない。
+---
 
-Notification module や Inventory module など、後続処理を担当する module / BC が失敗を検知し、失敗イベントを publish することで Inspection View に反映する。
+### 14.3 後続処理結果の扱い
 
-例:
+本プロジェクトでは、Notification Simulator から Ordering Context へ顧客への連絡結果を返さない。
+
+また、Inventory Simulator では商品解放自体を実装しないため、商品解放結果も存在しない。
+
+したがって、初期実装ではこれらの後続処理結果を Inspection View に記録する仕組みも持たない。
+
+---
+
+## 15. 注文状況参照と Inspection View
+
+本プロジェクトでは、注文の現在状態を参照する処理と、非同期処理中に発生した問題・停滞を参照する処理を区別する。
+
+注文状態の正本は `Order` 集約である。
+
+Inspection View は、正常な注文を含むすべての注文状態を複製するための Query Model ではない。
+
+Inspection View には、運用上確認すべき問題または停滞を記録する。
+
+### 15.1 顧客向け注文状況確認
+
+顧客向け注文状況確認では、対象注文の `Order` から現在状態を取得する。
+
+顧客は、自分の注文が以下のどの状態にあるかを確認できる。
 
 ```text
-OrderConfirmed
-  -> Notification module
-  -> notification failed
-  -> NotificationFailed
-  -> Inspection handler
-  -> FOLLOW_UP_PROCESS_FAILED
+RECEIVED
+AWAITING_INVENTORY_RESERVATION
+AWAITING_PAYMENT_CONFIRMATION
+CONFIRMED
+CANCELLED
 ```
 
-将来、Inventory module に在庫予約状態と在庫解放処理を導入する場合は、以下のような拡張が可能である。
+これらの `OrderStatus` によって、注文が成立済み、取消済み、処理途中のどれにあるか、および処理途中の場合は現在どの段階にあるかを表現する。
+
+顧客向けに商品、数量、取消理由などのどの属性まで提供するかは、API設計で扱う。
+
+---
+
+### 15.2 運用者向け注文状況確認
+
+運用者向け注文状況確認でも、注文の現在状態は `Order` から取得する。
+
+成立済み、取消済み、処理途中を含む対象注文を確認できるようにする。
+
+対象注文に問題または停滞がある場合は、Inspection View からその情報を取得する。
 
 ```text
-OrderCancelled(reason = PAYMENT_FAILED)
-  -> Inventory module
-  -> reserved items release failed
-  -> ReservedItemsReleaseFailed
-  -> Inspection handler
-  -> FOLLOW_UP_PROCESS_FAILED
+Order
+  -> 現在の注文状態
+
+OrderInspectionView
+  -> 問題・停滞が存在する場合の補助情報
 ```
 
-初期実装の Inventory Simulator は在庫予約状態を保持せず、在庫解放処理も実装しない。
-そのため、初期実装では `ReservedItemsReleaseFailed` は発生しない。
+したがって、Inspection View が存在しない正常な注文も運用者向け注文状況確認の対象となる。
 
-また、初期実装では `FOLLOW_UP_PROCESS_FAILED` は設計上の issue type として定義するが、後続処理失敗イベントの publish / consume は実装しない。
-`FOLLOW_UP_PROCESS_FAILED` の検出は将来拡張対象とする。
+処理の現在位置は `OrderStatus` によって判断できるため、注文状態とは別に独立した進行状態を管理しない。
 
-重要な点として、Notification module や Inventory module が Ordering Context の `order_inspection_views` を直接更新する設計にはしない。
-同一 Spring Boot アプリケーション内のモジュラモノリスであっても、境界間連携は message を介して行う。
+運用者に提供する具体的な属性は後続のAPI設計で扱う。
 
-## 15. Query Model / Inspection View
+---
 
-本プロジェクトでは、注文状態を変更する Command Model と、注文処理状況を参照する Query Model / Inspection View を分離する。
+### 15.3 Inspection View
 
-Command Model では、`Order` 集約が注文状態の正本を管理し、状態遷移と不変条件を守る。
+Inspection View は、非同期処理における失敗、矛盾、停滞を `Order` 集約に混ぜず、運用者向けに参照できるようにするためのモデルである。
 
-Query Model / Inspection View では、OutboxMessage の配送状態、再試行上限到達、矛盾した外部結果、invalid message、stuck order、後続処理失敗などを運用者向けに参照できる形で表現する。
+Inspection View は、`orders` の状態を同期するための非同期 projection ではない。
 
-Query Model / Inspection View は注文状態の正本ではない。
-運用者が注文処理プロセスの滞留や異常を確認するための参照モデルである。
-
-初期実装では、Query Model / Inspection View を実装対象とする。
-これは、非同期処理における失敗、滞留、矛盾を Order 集約に混ぜず、運用者向け参照モデルとして分離する設計を示すためである。
-
-この Inspection View は、`orders` の状態を同期するための非同期 projection ではない。
-Command 処理、OutboxPublisher、StuckOrderDetector などが検出した issue を、検出した処理の transaction 内で保存する。
+Command 処理、OutboxPublisher、StuckOrderDetector などが検出した問題を、検出した処理のトランザクション内で保存する。
 
 代表的な項目は以下である。
 
 - orderId
-- orderStatus
-- issueType
-- issueKey
-- issueReason
-- eventType
-- outboxMessageId
-- messageId
-- consumerName
-- publishFailureCount
-- lastError
-- detectedAt
-- suggestedAction
-- resolved
-- resolvedAt
+  - orderStatus
+  - issueType
+  - issueKey
+  - issueReason
+  - eventType
+  - outboxMessageId
+  - messageId
+  - consumerName
+  - publishFailureCount
+  - lastError
+  - detectedAt
+  - suggestedAction
+  - resolved
+  - resolvedAt
 
-### 15.1 issue_type
+---
+
+### 15.4 issue_type
 
 Inspection View では、運用者が確認すべき問題を `issueType` として分類する。
-
-設計上の issue type は以下である。
-
-```text
-OUTBOX_PUBLISH_FAILED
-CONFLICTING_MESSAGE
-INVALID_MESSAGE
-STUCK_ORDER
-FOLLOW_UP_PROCESS_FAILED
-```
 
 初期実装で扱う issue type は以下である。
 
@@ -1443,18 +1805,26 @@ INVALID_MESSAGE
 STUCK_ORDER
 ```
 
-`FOLLOW_UP_PROCESS_FAILED` は将来拡張対象とする。
+`OUTBOX_PUBLISH_FAILED` は、OutboxMessage の RabbitMQ publish が規定回数失敗し、配送処理を継続できなくなったことを表す。
 
-### 15.2 issue_type ごとの更新契機
+`CONFLICTING_MESSAGE` は、message としては正しいが、現在の Order 状態と矛盾する外部結果を表す。
 
-`OUTBOX_PUBLISH_FAILED` は、OutboxPublisher が OutboxMessage の publish 失敗回数上限に達したときに記録する。
+`INVALID_MESSAGE` は、message として業務処理に利用できない入力を表す。
+
+`STUCK_ORDER` は、一定時間以上中間状態に留まっている注文を表す。
+
+---
+
+### 15.5 issue_type ごとの更新契機
+
+`OUTBOX_PUBLISH_FAILED` は、OutboxMessagePublishProcessor が OutboxMessage の publish 失敗回数上限に達したときに記録する。
 
 ```text
 outbox_messages.status = FAILED
   -> order_inspection_views.issue_type = OUTBOX_PUBLISH_FAILED
 ```
 
-`CONFLICTING_MESSAGE` は、外部結果 message の形式は正しいが、現在の Order 状態と矛盾している場合に記録する。
+`CONFLICTING_MESSAGE` は、外部 result message の形式は正しいが、現在の Order 状態と矛盾している場合に記録する。
 
 ```text
 Order が受け入れられない result message
@@ -1475,16 +1845,9 @@ AWAITING_* and status_changed_at < now - threshold
   -> order_inspection_views.issue_type = STUCK_ORDER
 ```
 
-`FOLLOW_UP_PROCESS_FAILED` は、後続処理側 module / BC が失敗を検知し、失敗イベントを publish した場合に記録する将来拡張対象である。
+---
 
-```text
-NotificationFailed / ReservedItemsReleaseFailed
-  -> order_inspection_views.issue_type = FOLLOW_UP_PROCESS_FAILED
-```
-
-初期実装では、後続処理失敗イベントの publish / consume は実装しないため、`FOLLOW_UP_PROCESS_FAILED` は発生しない。
-
-### 15.3 suggested_action
+### 15.6 suggested_action
 
 `suggestedAction` は、運用者向けの確認・対応方針を表す。
 
@@ -1502,19 +1865,17 @@ INVALID_MESSAGE
 
 STUCK_ORDER
   -> OutboxMessage、RabbitMQ queue、result consumer の状態を確認する
-
-FOLLOW_UP_PROCESS_FAILED
-  -> 後続処理側の失敗理由を確認する
 ```
 
 初期実装では、`suggestedAction` は固定文言で設定する。
+
+---
 
 ## 16. StuckOrderDetector
 
 `StuckOrderDetector` は、一定時間以上、中間状態に留まっている注文を検出する application component である。
 
-非同期処理では、外部結果 message が常に成功または失敗として返るとは限らない。
-RabbitMQ、simulator、listener、または外部処理のどこかで処理が止まり、注文が中間状態のまま残る可能性がある。
+非同期処理では、RabbitMQ 経由の message 配送、Simulator、Listener などのどこかで後続処理が進まず、注文が中間状態のまま残る可能性がある。
 
 対象となる状態は以下である。
 
@@ -1535,12 +1896,15 @@ status = AWAITING_PAYMENT_CONFIRMATION
 and status_changed_at < now - threshold
 ```
 
-複数 Detector の並行実行では、PostgreSQL の `FOR UPDATE SKIP LOCKED` により検出・解決それぞれの候補行を分担する。
-ロック中の行は batch size に数えず、ロックされていない候補を最大 batch size 件取得する。
-取得順は、検出が `status_changed_at`、解決が `detected_at` の古い順である。
+複数の Detector が並行実行された場合は、PostgreSQL の `FOR UPDATE SKIP LOCKED` により、同じ候補を同時に処理しないようにする。
 
-Detector 全体を直列化する distributed lock、ShedLock、leader election や、Outbox のような永続的な claim status / processing token は導入しない。
-行ロックは各 processor の transaction 内に閉じ、解決と検出を別 transaction で実行する。
+新たな stuck order の検出では `orders` の候補行を、既存の `STUCK_ORDER` の解消確認では `order_inspection_views` の候補行を対象とする。
+
+ロック中の行は batch size に数えず、ロックされていない候補を最大 batch size 件取得する。
+
+取得順は、新たな検出では `status_changed_at` の古い順、既存の `STUCK_ORDER` の解消確認では `detected_at` の古い順とする。
+
+行ロックは各 Processor のトランザクション内に閉じ、既存の `STUCK_ORDER` の解消確認と新たな stuck order の検出は別トランザクションで実行する。
 
 threshold は application configuration で設定する。
 
@@ -1557,88 +1921,142 @@ ordering.stuck-order-detector.resolution-batch-size = 100
 ```text
 StuckOrderDetector
   -> StuckOrderResolutionProcessor
-     -> 解決可能な STUCK_ORDER を取得
+     -> 現在の Order 状態が検出時から変化している未解決の STUCK_ORDER を取得
      -> resolved = true と resolved_at を保存
+
   -> StuckOrderDetectionProcessor
-     -> stuck order candidates を取得
+     -> 一定時間以上、中間状態に留まっている Order を取得
+     -> 現在の status に対する未解決の STUCK_ORDER が存在しないことを確認
      -> OrderInspectionView を作成
      -> order_inspection_views に保存
 ```
 
 `StuckOrderDetector` は、`Order` 集約の状態を変更しない。
-検出結果は、運用者向け Query Model / Inspection View に記録する。
 
-同じ注文に対して同じ `STUCK_ORDER` を重複して作成しないように、未解決の Inspection View がすでに存在する場合は追加作成しない。
+検出した `STUCK_ORDER` は、運用者向けの Inspection View に記録する。
 
-`STUCK_ORDER` は結果整合性で扱う。
-Order 更新処理側に STUCK_ORDER 解決処理を追加して即時同期する設計にはしない。
-古い未解決 STUCK_ORDER が一時的に残った場合も、後続の Detector 実行で resolved へ収束させる。
+同じ注文の現在の status に対する未解決の `STUCK_ORDER` がすでに存在する場合は、重複して記録しない。
 
-`STUCK_ORDER` を検出するため、永続化モデルでは現在の状態に遷移した時刻として `status_changed_at` を保存する。
-`status_changed_at` の詳細は `docs/database-design.md` に記載する。
+`STUCK_ORDER` の記録と解消済みへの更新は、結果整合性で扱う。
+
+`Order` の状態が更新された際に、対応する `STUCK_ORDER` を同時に解消済みへ更新する処理は行わない。
+
+そのため、`Order` の状態が進んだ後も未解決の `STUCK_ORDER` が一時的に残る場合があるが、後続の `StuckOrderDetector` 実行時に現在の `Order` 状態を確認し、`resolved = true` と `resolved_at` を保存する。
+
+stuck order を検出するため、`Order` が現在の status に遷移した時刻を `status_changed_at` として保存する。
+
+`status_changed_at` の保存方法やDB上の定義は、`docs/database-design.md` に記載する。
+
+---
 
 ## 17. Simulator module
 
-本プロジェクトでは、Inventory、Payment、Notification は独立した Bounded Context または deployable service としては実装しない。
+本プロジェクトでは、Inventory、Payment、Notification を独立してデプロイするサービスとしては実装しない。
 
-これらは、Ordering Context の外部依存をシミュレートするための simulator module として、同一 Spring Boot アプリケーション内に配置する。
+これらは、Ordering Context の外部依存をシミュレートするためのシミュレータとして、同一の Spring Boot アプリケーション内に配置する。
 
-Ordering Context は simulator module の具象処理を直接呼び出さない。
-境界間の連携は RabbitMQ message を通じて行う。
+Ordering Context は、各シミュレータの具体的な処理を直接呼び出さない。
 
-Inventory simulator は、`InventoryReservationRequired` を受信し、在庫確保成功または在庫確保失敗を表す result message を publish する。
+コンテキスト間の連携は、RabbitMQ の message を通じて行う。
 
-在庫判定には `inventory.simulator.unavailable-product-ids` の設定値を使用する。
-要求に含まれる商品のうち 1 件でも設定値に含まれる場合は `inventory.reservation.failed`、1 件も含まれない場合は `inventory.reservation.succeeded` へ publish する。
+### 17.1 Inventory Simulator
 
-結果 message の `messageId` は、要求 message の `messageId` から次の形式で生成する。
+Inventory Simulator は、`InventoryReservationRequired` を受信し、商品確保成功または商品確保失敗を表す result message を publish する。
+
+`InventoryReservationRequired` の message には、注文に含まれる商品IDと数量を含める。
+
+ただし、初期実装では実際の在庫数を管理しない。
+
+商品を確保できるかどうかの判定には、`inventory.simulator.unavailable-product-ids` の設定値を使用する。
+
+注文に含まれる商品のうち1件でも設定値に含まれている場合は `inventory.reservation.failed`、1件も含まれていない場合は `inventory.reservation.succeeded` へ publish する。
+
+そのため、初期実装では数量と実際の在庫数を比較して商品を確保できるか判定する処理は行わない。
+
+result message の `messageId` は、受信した `InventoryReservationRequired` の `messageId` から次の形式で生成する。
 
 ```text
 inventory-reservation-result:<requestMessageId>
 ```
 
-同じ要求が再配送された場合は同じ `messageId` の結果を再度 publish する。
-Inventory Simulator には database persistence、Inbox、Outbox、重複排除を持たせない。
+同じ `InventoryReservationRequired` が再配送された場合は、同じ `messageId` を持つ結果メッセージを再度 publish する。
 
-Payment simulator は、`PaymentConfirmationRequired` を受信し、支払い確認成功または支払い確認失敗を表す result message を publish する。
+Inventory Simulator では、DBへの永続化、Inbox、Outbox、重複排除を行わない。
 
-支払い確認の判定には `payment.simulator.failed-customer-ids` の設定値を使用する。
-要求の `customerId` が設定値に含まれる場合は `payment.confirmation.failed`、含まれない場合は `payment.confirmation.succeeded` へ publish する。
+在庫の予約状態も保持しないため、確保済み商品の解放は実装しない。
 
-結果 message の `messageId` は、要求 message の `messageId` から次の形式で生成する。
+---
+
+### 17.2 Payment Simulator
+
+Payment Simulator は、`PaymentConfirmationRequired` を受信し、支払い確認成功または支払い確認失敗を表す result message を publish する。
+
+`PaymentConfirmationRequired` には、以下の情報を含める。
+
+```text
+messageId
+orderId
+customerId
+paymentMethodId
+```
+
+`paymentMethodId` は、Ordering Context で注文に対して選択された支払い方法を識別する値である。
+
+Payment Simulator はこの値を受け取るが、初期実装では実際の支払い処理を行わない。
+
+支払い確認の成否判定には、`payment.simulator.failed-customer-ids` の設定値を使用する。
+
+`customerId` が設定値に含まれている場合は `payment.confirmation.failed`、含まれていない場合は `payment.confirmation.succeeded` へ publish する。
+
+そのため、`paymentMethodId` はコンテキスト間の契約として受け渡すが、初期実装の成否判定には利用しない。
+
+結果メッセージの `messageId` は、受信した `PaymentConfirmationRequired` の `messageId` から次の形式で生成する。
 
 ```text
 payment-confirmation-result:<requestMessageId>
 ```
 
-同じ要求が再配送された場合は同じ `messageId` の結果を再度 publish する。
-Payment Simulator には database persistence、Inbox、Outbox、重複排除を持たせない。
+同じ `PaymentConfirmationRequired` が再配送された場合は、同じ `messageId` を持つ結果メッセージを再度 publish する。
 
-在庫確保失敗と支払い確認失敗は、Ordering Context の業務状態に影響する。
-そのため、これらは初期実装で扱う。
+Payment Simulator では、DBへの永続化、Inbox、Outbox、重複排除を行わない。
 
-Notification simulator は、`OrderConfirmed` または `OrderCancelled` を受信し、顧客通知処理をシミュレートする。
+---
 
-Inventory Simulator は在庫予約状態を永続化しないため、初期実装では `OrderCancelled` を購読せず、在庫解放処理も実装しない。
+### 17.3 Notification Simulator
 
-初期実装では、Notification simulator は成功扱いで処理する。
-Notification simulator は、`NotificationFailed` のような後続処理失敗イベントを publish しない。
+Notification Simulator は、`OrderConfirmed` または `OrderCancelled` を受信し、顧客への連絡をシミュレートする。
 
-そのため、`FOLLOW_UP_PROCESS_FAILED` は issue type として定義するが、初期実装では発生しない。
+```text
+OrderConfirmed
+OrderCancelled
+  -> Notification Simulator
+```
 
-これにより、単一アプリケーション構成でありながら、境界間の非同期連携、結果整合性、重複メッセージ、滞留検出を検証できる。
+初期実装では、Notification Simulator は成功扱いで処理し、INFOログを出力する。
 
-## 18. パッケージ構成案
+実際の email、SMS、push notification などの外部通知サービスには接続しない。
+
+Notification Simulator は DBへの永続化、Inbox、Outbox、重複排除を持たない。
+
+また、通知成功・通知失敗を表す result message を Ordering Context へ返さない。
+
+したがって、RabbitMQ の at-least-once delivery により同じ message が再配送された場合、同じ通知シミュレーションの log が再度出力される可能性がある。
+
+---
+
+## 18. パッケージ構成
 
 初期実装では、以下のような package 構成とする。
 
 ```text
 io.github._hey.order_processing_platform
   OrderProcessingPlatformApplication
+
   ordering
     domain
       model
       event
+
     application
       command
       result
@@ -1651,6 +2069,7 @@ io.github._hey.order_processing_platform
       retry
       inspection
       exception
+
     infrastructure
       config
       id
@@ -1664,6 +2083,7 @@ io.github._hey.order_processing_platform
       InventoryReservationRequest
       InventoryReservationResult
       InventoryReservationSimulator
+
     infrastructure
       config
       messaging
@@ -1673,6 +2093,7 @@ io.github._hey.order_processing_platform
       PaymentConfirmationRequest
       PaymentConfirmationResult
       PaymentConfirmationSimulator
+
     infrastructure
       config
       messaging
@@ -1682,51 +2103,26 @@ io.github._hey.order_processing_platform
       NotificationRequest
       NotificationType
       NotificationSimulator
+
     infrastructure
       messaging
 ```
 
-`ordering`, `inventory`, `payment`, `notification` は、業務上の境界を表す module である。
+`ordering`、`inventory`、`payment`、`notification` は、それぞれ業務上の境界を表す module である。
 
-`ordering` から `inventory`, `payment`, `notification` の application service を直接呼び出してはならない。
+`ordering.domain` には `Order` 集約や DomainEvent などのドメインモデルを配置する。
 
-境界間連携は RabbitMQ message を介して行う。
+`ordering.application` には、Application Service、Port、Outbox、受信 message の処理済み記録、外部結果処理、楽観ロック再試行、Inspection View など、Ordering Context のユースケースを実行するための要素を配置する。
 
-`ordering.application.outbox` は、OutboxMessage、配送対象 DomainEvent から OutboxMessage への mapper、Outbox 配送の application component を扱う。
+`ordering.infrastructure` には、DB、RabbitMQ、ID生成、設定、定期実行など、Application 層の Port を実装する外部技術との接続を配置する。
 
-`ordering.application.port` は、Repository、ID generator、message broker、payload serializer など、application 層から外部実装へ依存するための port を扱う。
+`inventory`、`payment`、`notification` では、Simulator の処理を `application` に、RabbitMQ や設定などの外部技術との接続を `infrastructure` に配置する。
 
-`ordering.application.outbox.OutboxPublisher` は、保存済み OutboxMessage の取得と配送処理の起動を担当する application component として扱う。
+`ordering` から `inventory`、`payment`、`notification` の application component を直接呼び出してはならない。
 
-`ordering.application.outbox.OutboxMessageProcessingStartProcessor` は、PENDING の OutboxMessage を処理開始対象として取得し、`processingToken` を発行して PROCESSING に更新する application component として扱う。
+コンテキスト間の連携は RabbitMQ の message を介して行う。
 
-`ordering.application.outbox.OutboxMessagePublishProcessor` は、OutboxMessage 単位の publish、publish failure count 更新、FAILED 化、Inspection View 記録判断を担当する application component として扱う。
-publish 結果の保存は、処理開始時点の `processingToken` が DB 上の `processingToken` と一致する場合だけ行う。
-
-`ordering.application.port.OutboxMessagePublisher` は、OutboxMessage を外部 message broker に publish するための port である。
-
-`ordering.application.port.OutboxProcessingTokenGenerator` は、OutboxMessage の処理試行を識別する token を発行するための port である。
-
-`ordering.infrastructure.messaging.rabbitmq.RabbitMqOutboxMessagePublisher` は、`OutboxMessagePublisher` port の RabbitMQ 実装である。
-
-`ordering.infrastructure.scheduling.OutboxPublisherScheduler` は、OutboxPublisher の定期実行起動だけを担当する。
-
-`ordering.application.inbox` は、受信 message の処理済み記録を扱う。
-
-`ordering.application.handler` は、RabbitMQ listener から受け取った message を Ordering Context の application service に橋渡しする handler を扱う。
-
-`ordering.application.retry` は、Ordering Context の result handling で発生する楽観ロック競合の再試行制御を扱う。
-
-`ordering.application.inspection` は、運用者向け Query Model / Inspection View の application model を扱う package である。
-
-`ordering.application.inspection` は `Order` 集約の状態を変更しない。
-Inspection View の更新は、OutboxPublisher、外部結果処理 Application Service、StuckOrderDetector などから発生する運用上の issue を記録するために行う。
-
-`ordering.infrastructure.scheduling.StuckOrderDetectorScheduler` は定期実行の起動だけを担当する。
-滞留判定や Inspection View の更新判断は `ordering.application.inspection.StuckOrderDetector` に委譲する。
-`StuckOrderDetector` は processor を順に呼び出すだけで、transaction boundary は processor 側に置く。
-
-将来的には ArchUnit により、以下の依存方向を検査する。
+依存方向を維持するため、将来的には ArchUnit により以下の制約を検査する。
 
 ```text
 ordering package must not depend on inventory package
@@ -1737,69 +2133,3 @@ inventory package must not update ordering persistence directly
 payment package must not update ordering persistence directly
 notification package must not update ordering persistence directly
 ```
-
-## 19. 初期実装順序
-
-Application 層以降は、以下の順で実装する。
-
-1. `application-design.md` の確定
-2. `docs/openapi.yaml` の作成
-3. `docs/database-design.md` の作成
-4. `OrderRepository`, `OrderIdGenerator` の interface 作成
-5. `OutboxMessage`, `OutboxMessageRepository`, `OutboxMessageIdGenerator`, `OutboxPayloadSerializer` の interface 作成
-6. 配送対象 DomainEvent を OutboxMessage に変換する mapper の作成
-7. `CreateOrderService` で Order 保存と配送対象 DomainEvent の OutboxMessage 保存を実装
-8. `ProcessedMessage`, `ProcessedMessageRepository` の interface 作成
-9. `HandleInventoryReservationResultService` の実装
-10. `HandlePaymentConfirmationResultService` の実装
-11. `OptimisticLockRetryExecutor` の実装
-12. `InventoryReservationResultHandler`, `PaymentConfirmationResultHandler` の実装
-13. PostgreSQL 永続化
-14. `OutboxProcessingTokenGenerator`, OutboxPublisher, OutboxMessageProcessingStartProcessor, OutboxMessagePublishProcessor, StaleOutboxMessageRecoveryProcessor の実装
-15. RabbitMQ publish / listener 実装
-16. Inventory / Payment simulator 実装
-17. Notification simulator 実装
-18. 冪等性・重複メッセージのテスト
-19. 楽観ロック競合時の retry テスト
-20. `OrderInspectionView`, `OrderInspectionRepository` の実装
-21. `OUTBOX_PUBLISH_FAILED` の Inspection View 記録
-22. `CONFLICTING_MESSAGE` / `INVALID_MESSAGE` の Inspection View 記録
-23. `StuckOrderDetector` の実装
-24. Query Model / Inspection View の参照 API または確認手段の実装
-25. README / ADR の更新
-
-`FOLLOW_UP_PROCESS_FAILED` の検出は初期実装には含めない。
-これは、後続処理側 module / BC が失敗イベントを publish し、それを Inspection View 側が consume する将来拡張として扱う。
-
-## 20. この設計で重要な判断
-
-本設計で重要な判断は以下である。
-
-- Application Service は RabbitMQ に直接 publish しない
-- Order 更新と OutboxMessage 保存を同一トランザクションで行う
-- RabbitMQ への配送は OutboxPublisher が行う
-- DomainEvent のすべてを OutboxMessage に変換せず、外部配送対象のイベントだけを変換する
-- RabbitMQ Listener は薄く保つ
-- 外部 result message の Listener は Application Service を直接呼ばず、result handler を呼び出す
-- result handler は `OptimisticLockRetryExecutor` 経由で Application Service を実行する
-- 楽観ロック競合は業務矛盾ではなく、一時的な並行更新競合として扱う
-- 楽観ロック競合が最大試行回数を超えても解消しない場合は、業務的な後始末は行わない
-- 楽観ロック最大 retry 超過時には、`ProcessedMessage` を保存せず、Inspection View にも記録しない
-- listener 例外時に同じ message が即時再配送ループに入らないよう、RabbitMQ listener container では requeue しない設定とする
-- 初期実装では dead-letter exchange / dead-letter queue は設定しない
-- requeue されない message は破棄される
-- 受信側では ProcessedMessage により重複処理を防ぐ
-- ProcessedMessage は status を持たず、レコードの存在を処理済み記録とする
-- 処理が rollback された場合、ProcessedMessage は保存しない
-- Order 集約は現在状態に反する外部結果を反映しない
-- 矛盾した外部結果は `CONFLICTING_MESSAGE` として Inspection View に記録する
-- invalid message は `INVALID_MESSAGE` として Inspection View に記録する
-- 中間状態で滞留した注文は `STUCK_ORDER` として Inspection View に記録する
-- Query Model / Inspection View は初期実装の対象とする
-- Inspection View は非同期 projection ではなく、検出した issue を記録する運用者向け参照モデルである
-- Inspection View には `retryable` を持たせず、運用者向けの `suggestedAction` を持たせる
-- 通知結果や商品解放結果は Order 集約に含めない
-- `FOLLOW_UP_PROCESS_FAILED` は設計上の分類として残すが、初期実装では将来拡張対象とする
-- 初期実装では Notification simulator は後続処理失敗イベントを publish しない
-- Notification / Inventory などの後続処理 module が Ordering の永続化を直接更新しない
-- 初期実装では、単一 Spring Boot アプリケーション内のモジュラモノリスとしつつ、境界間連携は RabbitMQ message を介して行う
