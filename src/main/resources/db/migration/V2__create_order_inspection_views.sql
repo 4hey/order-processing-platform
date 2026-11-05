@@ -20,8 +20,7 @@ CREATE TABLE order_inspection_views (
             'OUTBOX_PUBLISH_FAILED',
             'CONFLICTING_MESSAGE',
             'INVALID_MESSAGE',
-            'STUCK_ORDER',
-            'FOLLOW_UP_PROCESS_FAILED'
+            'STUCK_ORDER'
         )
     ),
     CONSTRAINT chk_order_inspection_views_resolved_at CHECK (
