@@ -14,7 +14,7 @@ servers:
 
 tags:
   - name: Orders
-    description: 注文作成に関する API。
+    description: 注文に関する API。
 
 paths:
   /orders:
@@ -27,6 +27,7 @@ paths:
         新しい注文を作成し、商品確保プロセスを開始する。
 
         注文の作成完了後、商品確保以降の処理は非同期に進行する。
+
       requestBody:
         required: true
         description: 作成する注文の内容。
@@ -45,6 +46,7 @@ paths:
                       quantity: 2
                     - productId: "product-002"
                       quantity: 1
+
       responses:
         '201':
           description: 注文を作成し、商品確保待ち状態へ遷移した。
@@ -58,33 +60,70 @@ paths:
                   value:
                     orderId: "01JCK7X7T4Q8J9N7ZK2M4E5A9B"
                     status: "AWAITING_INVENTORY_RESERVATION"
+
         '400':
           description: リクエスト内容が不正。
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationProblemDetails'
+                  - $ref: '#/components/schemas/InvalidRequestBodyProblemDetails'
               examples:
-                emptyOrderLines:
-                  summary: Empty order lines
+                validationError:
+                  summary: Request validation failed
                   value:
-                    code: "INVALID_REQUEST"
-                    message: "orderLines must not be empty"
+                    type: "/problems/validation-error"
+                    title: "Request validation failed"
+                    status: 400
+                    detail: "One or more request fields are invalid."
+                    errors:
+                      - detail: "customerId is required"
+                        pointer: "#/customerId"
+                      - detail: "quantity must be greater than or equal to 1"
+                        pointer: "#/orderLines/0/quantity"
+
+                invalidRequestBody:
+                  summary: Invalid request body
+                  value:
+                    type: "/problems/invalid-request-body"
+                    title: "Invalid request body"
+                    status: 400
+                    detail: "The request body could not be parsed."
+
+        '415':
+          description: サポートされていないリクエストのメディアタイプ。
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/UnsupportedMediaTypeProblemDetails'
+              examples:
+                unsupportedMediaType:
+                  summary: Unsupported media type
+                  value:
+                    type: "/problems/unsupported-media-type"
+                    title: "Unsupported Media Type"
+                    status: 415
+                    detail: "The request content type is not supported."
+
         '500':
           description: 想定外のサーバーエラー。
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                $ref: '#/components/schemas/InternalServerErrorProblemDetails'
               examples:
                 internalServerError:
                   summary: Internal server error
                   value:
-                    code: "INTERNAL_SERVER_ERROR"
-                    message: "unexpected error occurred"
+                    type: "/problems/internal-server-error"
+                    title: "Internal Server Error"
+                    status: 500
+                    detail: "An unexpected error occurred."
 
 components:
   schemas:
+
     CreateOrderRequest:
       type: object
       description: 注文作成リクエスト。
@@ -96,13 +135,17 @@ components:
         customerId:
           type: string
           minLength: 1
+          pattern: '.*\S.*'
           description: 注文を行う顧客の識別子。
           example: "customer-001"
+
         paymentMethodId:
           type: string
           minLength: 1
+          pattern: '.*\S.*'
           description: 注文時に選択する支払い方法の識別子。
           example: "payment-method-001"
+
         orderLines:
           type: array
           minItems: 1
@@ -120,8 +163,10 @@ components:
         productId:
           type: string
           minLength: 1
+          pattern: '.*\S.*'
           description: 注文対象商品の識別子。
           example: "product-001"
+
         quantity:
           type: integer
           format: int32
@@ -140,6 +185,7 @@ components:
           type: string
           description: 作成された注文の識別子。
           example: "01JCK7X7T4Q8J9N7ZK2M4E5A9B"
+
         status:
           $ref: '#/components/schemas/OrderStatus'
 
@@ -154,18 +200,124 @@ components:
         - CANCELLED
       example: "AWAITING_INVENTORY_RESERVATION"
 
-    ErrorResponse:
+    ProblemDetails:
       type: object
-      description: エラーレスポンス。
+      description: >
+        RFC 9457 Problem Details に基づくエラーレスポンス。
+        この API では type、title、status、detail を必須とする。
+        instance は使用しない。
       required:
-        - code
-        - message
+        - type
+        - title
+        - status
+        - detail
       properties:
-        code:
+        type:
           type: string
-          description: エラーコード。
-          example: "INVALID_REQUEST"
-        message:
+          description: >
+            問題の種類を識別する URI reference。
+            この API では /problems/<problem-type> 形式の相対 URI を使用する。
+          example: "/problems/validation-error"
+
+        title:
           type: string
-          description: エラーメッセージ。
-          example: "orderLines must not be empty"
+          description: >
+            問題種別を表す短い、人間向けの説明。
+            同じ problem type では原則として同じ値を使用する。
+          example: "Request validation failed"
+
+        status:
+          type: integer
+          format: int32
+          minimum: 400
+          maximum: 599
+          description: >
+            この問題発生時の HTTP status code。
+            実際の HTTP response status と一致する。
+          example: 400
+
+        detail:
+          type: string
+          description: >
+            今回発生した問題についての具体的な、人間向けの説明。
+          example: "One or more request fields are invalid."
+
+    ValidationProblemDetails:
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetails'
+        - type: object
+          description: >
+            リクエストの入力検証に失敗した場合の Problem Details。
+            type は /problems/validation-error を使用する。
+          required:
+            - errors
+          properties:
+            type:
+              type: string
+              enum:
+                - "/problems/validation-error"
+
+            errors:
+              type: array
+              minItems: 1
+              description: 検出された個々の入力検証エラー。
+              items:
+                $ref: '#/components/schemas/ValidationError'
+
+    InvalidRequestBodyProblemDetails:
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetails'
+        - type: object
+          description: >
+            JSON の構文不正や型不一致などにより、
+            リクエストボディを解釈できなかった場合の Problem Details。
+            type は /problems/invalid-request-body を使用する。
+          properties:
+            type:
+              type: string
+              enum:
+                - "/problems/invalid-request-body"
+
+    UnsupportedMediaTypeProblemDetails:
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetails'
+        - type: object
+          description: >
+            リクエストの Content-Type がサポートされていない場合の Problem Details。
+            type は /problems/unsupported-media-type を使用する。
+          properties:
+            type:
+              type: string
+              enum:
+                - "/problems/unsupported-media-type"
+
+    InternalServerErrorProblemDetails:
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetails'
+        - type: object
+          description: >
+            想定外のサーバーエラーが発生した場合の Problem Details。
+            type は /problems/internal-server-error を使用する。
+          properties:
+            type:
+              type: string
+              enum:
+                - "/problems/internal-server-error"
+
+    ValidationError:
+      type: object
+      description: 個別の入力検証エラー。
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+          description: 個別の検証エラーについての説明。
+          example: "quantity must be greater than or equal to 1"
+
+        pointer:
+          type: string
+          description: >
+            問題のある入力位置を示す JSON Pointer。
+            特定の入力位置に紐づかない検証エラーの場合は省略する。
+          example: "#/orderLines/0/quantity"
