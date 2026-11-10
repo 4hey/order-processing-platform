@@ -6,28 +6,34 @@ info:
   description: >
     注文処理を題材としたバックエンドポートフォリオの API 仕様。
     DDD、ドメインイベント、Outbox pattern、RabbitMQ による非同期メッセージング、
-    受信側冪等性を扱う。
+    受信側冪等性、顧客・運用者による注文状況参照、および運用上の問題・停滞の確認を扱う。
+    本ポートフォリオでは認証・認可を実装しないため、顧客向け参照 API では
+    customerId をパスパラメータから受け取る。
 
 servers:
   - url: http://localhost:8080
     description: ローカル開発サーバ
 
 tags:
-  - name: Orders
-    description: 注文に関する API。
+  - name: OrderCreation
+    description: 注文作成 API。
+  - name: CustomerOrders
+    description: 顧客向け注文状況参照 API。
+  - name: OperatorOrders
+    description: 運用者向け注文状況参照 API。
+  - name: OperatorInspections
+    description: 運用者向け未解決 Inspection View 参照 API。
 
 paths:
   /orders:
     post:
       tags:
-        - Orders
-      summary: Create order
+        - OrderCreation
+      summary: 注文作成
       operationId: createOrder
       description: >
         新しい注文を作成し、商品確保プロセスを開始する。
-
         注文の作成完了後、商品確保以降の処理は非同期に進行する。
-
       requestBody:
         required: true
         description: 作成する注文の内容。
@@ -37,7 +43,7 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
             examples:
               default:
-                summary: Create order request
+                summary: 注文作成リクエスト
                 value:
                   customerId: "customer-001"
                   paymentMethodId: "payment-method-001"
@@ -46,7 +52,6 @@ paths:
                       quantity: 2
                     - productId: "product-002"
                       quantity: 1
-
       responses:
         '201':
           description: 注文を作成し、商品確保待ち状態へ遷移した。
@@ -56,11 +61,10 @@ paths:
                 $ref: '#/components/schemas/CreateOrderResponse'
               examples:
                 default:
-                  summary: Created order
+                  summary: 作成された注文
                   value:
-                    orderId: "01JCK7X7T4Q8J9N7ZK2M4E5A9B"
+                    orderId: "a7b0c123-4567-489a-bcde-0123456789ab"
                     status: "AWAITING_INVENTORY_RESERVATION"
-
         '400':
           description: リクエスト内容が不正。
           content:
@@ -71,7 +75,7 @@ paths:
                   - $ref: '#/components/schemas/InvalidRequestBodyProblemDetails'
               examples:
                 validationError:
-                  summary: Request validation failed
+                  summary: リクエストの入力検証エラー
                   value:
                     type: "/problems/validation-error"
                     title: "Request validation failed"
@@ -82,15 +86,13 @@ paths:
                         pointer: "#/customerId"
                       - detail: "quantity must be greater than or equal to 1"
                         pointer: "#/orderLines/0/quantity"
-
                 invalidRequestBody:
-                  summary: Invalid request body
+                  summary: リクエストボディの解析エラー
                   value:
                     type: "/problems/invalid-request-body"
                     title: "Invalid request body"
                     status: 400
                     detail: "The request body could not be parsed."
-
         '415':
           description: サポートされていないリクエストのメディアタイプ。
           content:
@@ -99,30 +101,296 @@ paths:
                 $ref: '#/components/schemas/UnsupportedMediaTypeProblemDetails'
               examples:
                 unsupportedMediaType:
-                  summary: Unsupported media type
+                  summary: サポートされていないメディアタイプ
                   value:
                     type: "/problems/unsupported-media-type"
                     title: "Unsupported Media Type"
                     status: 415
                     detail: "The request content type is not supported."
-
         '500':
-          description: 想定外のサーバーエラー。
+          $ref: '#/components/responses/InternalServerErrorResponse'
+
+  /customers/{customerId}/orders:
+    get:
+      tags:
+        - CustomerOrders
+      summary: 顧客向け注文一覧取得
+      operationId: listCustomerOrders
+      description: >
+        指定された顧客に紐づくすべての注文を、新しい注文から順に取得する。
+        注文状態による絞り込みは行わず、Inspection View の情報は返さない。
+        取得順序は createdAt DESC, orderId DESC とする。
+      parameters:
+        - $ref: '#/components/parameters/CustomerIdPath'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: 注文一覧を取得した。対象がない場合は items を空配列とする。
           content:
-            application/problem+json:
+            application/json:
               schema:
-                $ref: '#/components/schemas/InternalServerErrorProblemDetails'
-              examples:
-                internalServerError:
-                  summary: Internal server error
-                  value:
-                    type: "/problems/internal-server-error"
-                    title: "Internal Server Error"
-                    status: 500
-                    detail: "An unexpected error occurred."
+                $ref: '#/components/schemas/CustomerOrderListResponse'
+        '400':
+          $ref: '#/components/responses/InvalidQueryResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerErrorResponse'
+
+  /customers/{customerId}/orders/{orderId}:
+    get:
+      tags:
+        - CustomerOrders
+      summary: 顧客向け注文詳細取得
+      operationId: getCustomerOrder
+      description: >
+        customerId と orderId の両方に一致する注文の現在状態と注文内容を取得する。
+        対象注文に関連する Inspection View の情報は返さない。
+      parameters:
+        - $ref: '#/components/parameters/CustomerIdPath'
+        - $ref: '#/components/parameters/OrderIdPath'
+      responses:
+        '200':
+          description: 対象注文を取得した。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerOrderView'
+        '400':
+          $ref: '#/components/responses/InvalidQueryResponse'
+        '404':
+          $ref: '#/components/responses/OrderNotFoundResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerErrorResponse'
+
+  /operator/orders:
+    get:
+      tags:
+        - OperatorOrders
+      summary: 運用者向け未完了注文一覧取得
+      operationId: listIncompleteOrders
+      description: >
+        RECEIVED、AWAITING_INVENTORY_RESERVATION、AWAITING_PAYMENT_CONFIRMATION
+        の状態にある注文を取得する。CONFIRMED および CANCELLED は対象としない。
+        取得順序は createdAt ASC, orderId ASC とする。
+        各注文に未解決の Inspection View が存在するかどうかを返す。
+      parameters:
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: 未完了注文一覧を取得した。対象がない場合は items を空配列とする。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorOrderListResponse'
+        '400':
+          $ref: '#/components/responses/InvalidQueryResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerErrorResponse'
+
+  /operator/orders/{orderId}:
+    get:
+      tags:
+        - OperatorOrders
+      summary: 運用者向け注文詳細取得
+      operationId: getOperatorOrder
+      description: >
+        指定された注文の現在状態、注文内容、および関連する未解決の
+        Inspection View を取得する。注文の現在状態は Order の情報から取得する。
+      parameters:
+        - $ref: '#/components/parameters/OrderIdPath'
+      responses:
+        '200':
+          description: 対象注文を取得した。未解決の問題がない場合、inspectionIssues は空配列となる。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorOrderView'
+        '400':
+          $ref: '#/components/responses/InvalidQueryResponse'
+        '404':
+          $ref: '#/components/responses/OrderNotFoundResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerErrorResponse'
+
+  /operator/inspections:
+    get:
+      tags:
+        - OperatorInspections
+      summary: 運用者向け未解決Inspection一覧取得
+      operationId: listUnresolvedInspections
+      description: >
+        未解決の Inspection View を検出日時の古い順に取得する。
+        注文IDによる絞り込みは行わず、注文を特定できない問題も含める。
+        取得順序は detectedAt ASC, id ASC とする。
+      parameters:
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: 未解決の問題一覧を取得した。対象がない場合は items を空配列とする。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectionIssueListResponse'
+        '400':
+          $ref: '#/components/responses/InvalidQueryResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerErrorResponse'
 
 components:
+  parameters:
+    CustomerIdPath:
+      name: customerId
+      in: path
+      required: true
+      description: 注文を行った顧客の識別子。本ポートフォリオではリクエストから受け取る。
+      schema:
+        type: string
+        minLength: 1
+        pattern: '.*\S.*'
+      example: "customer-001"
+
+    OrderIdPath:
+      name: orderId
+      in: path
+      required: true
+      description: 注文ID。
+      schema:
+        type: string
+        format: uuid
+      example: "a7b0c123-4567-489a-bcde-0123456789ab"
+
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: 1ページで返す最大件数。省略時は20件。1〜100の範囲外は400を返す。
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 100
+        default: 20
+
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      description: >
+        次の取得位置を表す不透明な文字列。初回取得では省略する。
+        前回のレスポンスの nextCursor をそのまま指定する。
+        不正な形式や別の一覧API用のカーソルを指定した場合は400を返す。
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    InvalidQueryResponse:
+      description: パスパラメータまたはクエリパラメータの指定が不正。
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ValidationProblemDetails'
+          examples:
+            invalidLimit:
+              summary: 不正なlimit
+              value:
+                type: "/problems/validation-error"
+                title: "Request validation failed"
+                status: 400
+                detail: "One or more request parameters are invalid."
+                errors:
+                  - detail: "limit must be between 1 and 100"
+            invalidCursor:
+              summary: 不正なcursor
+              value:
+                type: "/problems/validation-error"
+                title: "Request validation failed"
+                status: 400
+                detail: "One or more request parameters are invalid."
+                errors:
+                  - detail: "cursor is invalid"
+
+    OrderNotFoundResponse:
+      description: 対象注文が存在しない。顧客向けでは指定された顧客に紐づかない場合も含む。
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/OrderNotFoundProblemDetails'
+          examples:
+            orderNotFound:
+              summary: 注文が見つからない
+              value:
+                type: "/problems/order-not-found"
+                title: "Order not found"
+                status: 404
+                detail: "The specified order was not found."
+
+    InternalServerErrorResponse:
+      description: 想定外のサーバーエラー。
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/InternalServerErrorProblemDetails'
+          examples:
+            internalServerError:
+              summary: サーバー内部エラー
+              value:
+                type: "/problems/internal-server-error"
+                title: "Internal Server Error"
+                status: 500
+                detail: "An unexpected error occurred."
+
   schemas:
+    # 共通型
+
+    OrderStatus:
+      type: string
+      description: 注文状態。
+      enum:
+        - RECEIVED
+        - AWAITING_INVENTORY_RESERVATION
+        - AWAITING_PAYMENT_CONFIRMATION
+        - CONFIRMED
+        - CANCELLED
+      example: "AWAITING_INVENTORY_RESERVATION"
+
+    CancellationReason:
+      type: string
+      description: 注文取消理由。
+      enum:
+        - INVENTORY_SHORTAGE
+        - PAYMENT_FAILED
+
+    InspectionIssueType:
+      type: string
+      description: Inspection View に記録される問題種別。
+      enum:
+        - OUTBOX_PUBLISH_FAILED
+        - CONFLICTING_MESSAGE
+        - INVALID_MESSAGE
+        - STUCK_ORDER
+
+    OrderLineView:
+      type: object
+      description: 注文行の参照モデル。
+      required:
+        - productId
+        - quantity
+      properties:
+        productId:
+          type: string
+          description: 商品ID。
+          example: "product-001"
+        quantity:
+          type: integer
+          format: int32
+          minimum: 1
+          description: 注文数量。
+          example: 2
+
+    # 注文作成
 
     CreateOrderRequest:
       type: object
@@ -138,14 +406,12 @@ components:
           pattern: '.*\S.*'
           description: 注文を行う顧客の識別子。
           example: "customer-001"
-
         paymentMethodId:
           type: string
           minLength: 1
           pattern: '.*\S.*'
           description: 注文時に選択する支払い方法の識別子。
           example: "payment-method-001"
-
         orderLines:
           type: array
           minItems: 1
@@ -166,7 +432,6 @@ components:
           pattern: '.*\S.*'
           description: 注文対象商品の識別子。
           example: "product-001"
-
         quantity:
           type: integer
           format: int32
@@ -183,22 +448,272 @@ components:
       properties:
         orderId:
           type: string
+          format: uuid
           description: 作成された注文の識別子。
-          example: "01JCK7X7T4Q8J9N7ZK2M4E5A9B"
-
+          example: "a7b0c123-4567-489a-bcde-0123456789ab"
         status:
           $ref: '#/components/schemas/OrderStatus'
 
-    OrderStatus:
-      type: string
-      description: 注文状態。
-      enum:
-        - RECEIVED
-        - AWAITING_INVENTORY_RESERVATION
-        - AWAITING_PAYMENT_CONFIRMATION
-        - CONFIRMED
-        - CANCELLED
-      example: "AWAITING_INVENTORY_RESERVATION"
+    # 顧客向け注文参照
+
+    CustomerOrderView:
+      type: object
+      description: 顧客向け注文詳細。
+      required:
+        - orderId
+        - paymentMethodId
+        - orderLines
+        - status
+        - statusChangedAt
+      properties:
+        orderId:
+          type: string
+          format: uuid
+          description: 注文ID。
+        paymentMethodId:
+          type: string
+          description: 注文時に選択された支払い方法ID。
+        orderLines:
+          type: array
+          description: 注文に含まれるすべての注文行。
+          items:
+            $ref: '#/components/schemas/OrderLineView'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        statusChangedAt:
+          type: string
+          format: date-time
+          description: 現在の注文状態に遷移した日時。
+        cancellationReason:
+          allOf:
+            - $ref: '#/components/schemas/CancellationReason'
+          description: CANCELLED の場合のみ含める。それ以外の場合は省略する。
+
+    CustomerOrderSummaryView:
+      type: object
+      description: 顧客向け注文一覧の1件分。
+      required:
+        - orderId
+        - status
+        - createdAt
+        - statusChangedAt
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        createdAt:
+          type: string
+          format: date-time
+          description: 注文作成日時。
+        statusChangedAt:
+          type: string
+          format: date-time
+          description: 現在の注文状態に遷移した日時。
+
+    CustomerOrderListResponse:
+      type: object
+      description: 顧客向け注文一覧レスポンス。
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerOrderSummaryView'
+        nextCursor:
+          type: string
+          nullable: true
+          description: 次ページが存在する場合のカーソル。最終ページではnull。
+
+    # 運用者向け注文参照
+
+    OperatorOrderView:
+      type: object
+      description: 運用者向け注文詳細。
+      required:
+        - orderId
+        - paymentMethodId
+        - orderLines
+        - status
+        - statusChangedAt
+        - inspectionIssues
+      properties:
+        orderId:
+          type: string
+          format: uuid
+          description: 注文ID。
+        paymentMethodId:
+          type: string
+          description: 注文時に選択された支払い方法ID。
+        orderLines:
+          type: array
+          description: 注文に含まれるすべての注文行。
+          items:
+            $ref: '#/components/schemas/OrderLineView'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        statusChangedAt:
+          type: string
+          format: date-time
+          description: 現在の注文状態に遷移した日時。
+        cancellationReason:
+          allOf:
+            - $ref: '#/components/schemas/CancellationReason'
+          description: CANCELLED の場合のみ含める。それ以外の場合は省略する。
+        inspectionIssues:
+          type: array
+          description: 対象注文に関連する未解決の問題。該当がなければ空配列。
+          items:
+            $ref: '#/components/schemas/InspectionIssueView'
+
+    OperatorOrderSummaryView:
+      type: object
+      description: 運用者向け未完了注文一覧の1件分。
+      required:
+        - orderId
+        - status
+        - createdAt
+        - statusChangedAt
+        - hasUnresolvedIssue
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        createdAt:
+          type: string
+          format: date-time
+          description: 注文作成日時。
+        statusChangedAt:
+          type: string
+          format: date-time
+          description: 現在の注文状態に遷移した日時。
+        hasUnresolvedIssue:
+          type: boolean
+          description: 対象注文に未解決の Inspection View が1件以上存在する場合は true。
+
+    OperatorOrderListResponse:
+      type: object
+      description: 運用者向け未完了注文一覧レスポンス。
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperatorOrderSummaryView'
+        nextCursor:
+          type: string
+          nullable: true
+          description: 次ページが存在する場合のカーソル。最終ページではnull。
+
+    # Inspection View 参照
+
+    InspectionIssueView:
+      type: object
+      description: 運用者向け注文詳細に含める未解決の問題情報。
+      required:
+        - id
+        - issueType
+        - issueReason
+        - detectedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Inspection View ID。
+        issueType:
+          $ref: '#/components/schemas/InspectionIssueType'
+        issueReason:
+          type: string
+          description: 問題・停滞の説明。
+        eventType:
+          type: string
+          description: 関連するイベント種別。値がない場合は省略する。
+        outboxMessageId:
+          type: string
+          description: 関連するOutboxMessage ID。値がない場合は省略する。
+        messageId:
+          type: string
+          description: 関連する受信メッセージID。値がない場合は省略する。
+        consumerName:
+          type: string
+          description: 関連するconsumer名。値がない場合は省略する。
+        publishFailureCount:
+          type: integer
+          format: int32
+          minimum: 0
+          description: 関連するpublish失敗回数。値がない場合は省略する。
+        lastError:
+          type: string
+          description: 最後のエラー内容。値がない場合は省略する。
+        detectedAt:
+          type: string
+          format: date-time
+          description: 問題検出日時。
+        suggestedAction:
+          type: string
+          description: 運用者向けの確認・対応方針。値がない場合は省略する。
+
+    InspectionIssueSummaryView:
+      type: object
+      description: 運用者向け未解決Inspection一覧の1件分。
+      required:
+        - id
+        - orderId
+        - orderStatus
+        - issueType
+        - issueReason
+        - detectedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Inspection View ID。
+        orderId:
+          type: string
+          nullable: true
+          description: 関連する注文ID。特定できない場合はnull。
+        orderStatus:
+          description: 問題検出時点の注文状態。取得できなかった場合はnull。
+          oneOf:
+            - $ref: '#/components/schemas/OrderStatus'
+            - type: string
+              nullable: true
+              enum:
+                - null
+        issueType:
+          $ref: '#/components/schemas/InspectionIssueType'
+        issueReason:
+          type: string
+          description: 問題・停滞の説明。
+        detectedAt:
+          type: string
+          format: date-time
+          description: 問題検出日時。
+
+    InspectionIssueListResponse:
+      type: object
+      description: 運用者向け未解決Inspection一覧レスポンス。
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/InspectionIssueSummaryView'
+        nextCursor:
+          type: string
+          nullable: true
+          description: 次ページが存在する場合のカーソル。最終ページではnull。
+
+    # エラー
 
     ProblemDetails:
       type: object
@@ -218,14 +733,12 @@ components:
             問題の種類を識別する URI reference。
             この API では /problems/<problem-type> 形式の相対 URI を使用する。
           example: "/problems/validation-error"
-
         title:
           type: string
           description: >
             問題種別を表す短い、人間向けの説明。
             同じ problem type では原則として同じ値を使用する。
           example: "Request validation failed"
-
         status:
           type: integer
           format: int32
@@ -235,12 +748,27 @@ components:
             この問題発生時の HTTP status code。
             実際の HTTP response status と一致する。
           example: 400
-
         detail:
           type: string
-          description: >
-            今回発生した問題についての具体的な、人間向けの説明。
+          description: 今回発生した問題についての具体的な、人間向けの説明。
           example: "One or more request fields are invalid."
+
+    ValidationError:
+      type: object
+      description: 個別の入力検証エラー。
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+          description: 個別の検証エラーについての説明。
+          example: "quantity must be greater than or equal to 1"
+        pointer:
+          type: string
+          description: >
+            問題のある入力位置を示す JSON Pointer。
+            特定の入力位置に紐づかない検証エラーの場合は省略する。
+          example: "#/orderLines/0/quantity"
 
     ValidationProblemDetails:
       allOf:
@@ -256,7 +784,6 @@ components:
               type: string
               enum:
                 - "/problems/validation-error"
-
             errors:
               type: array
               minItems: 1
@@ -291,6 +818,17 @@ components:
               enum:
                 - "/problems/unsupported-media-type"
 
+    OrderNotFoundProblemDetails:
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetails'
+        - type: object
+          description: 対象注文が存在しない場合の Problem Details。
+          properties:
+            type:
+              type: string
+              enum:
+                - "/problems/order-not-found"
+
     InternalServerErrorProblemDetails:
       allOf:
         - $ref: '#/components/schemas/ProblemDetails'
@@ -303,21 +841,3 @@ components:
               type: string
               enum:
                 - "/problems/internal-server-error"
-
-    ValidationError:
-      type: object
-      description: 個別の入力検証エラー。
-      required:
-        - detail
-      properties:
-        detail:
-          type: string
-          description: 個別の検証エラーについての説明。
-          example: "quantity must be greater than or equal to 1"
-
-        pointer:
-          type: string
-          description: >
-            問題のある入力位置を示す JSON Pointer。
-            特定の入力位置に紐づかない検証エラーの場合は省略する。
-          example: "#/orderLines/0/quantity"

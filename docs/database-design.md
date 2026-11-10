@@ -14,6 +14,7 @@
 - 注文状態の正本と Inspection View の役割分離
 - 非同期処理における失敗、矛盾、停滞の記録
 - Application Service / Application Component のトランザクション境界との対応
+- 顧客・運用者向けの注文状況参照、および未解決の Inspection View 一覧参照を支える検索設計
 
 ---
 
@@ -188,9 +189,13 @@ PAYMENT_FAILED
 
 ### index
 
+`orders` では、StuckOrderDetector の滞留候補検索に加え、顧客向け注文一覧および運用者向け未完了注文一覧の参照を行う。
+
+#### Stuck order の滞留候補検索
+
 StuckOrderDetector は、検出対象の `status` と `status_changed_at < :cutoff` を条件として、滞留候補を検索する。
 
-この検索を支援するため、初期実装では以下の複合 index を作成する。
+この検索を支援するため、以下の複合 index を使用する。
 
 ```sql
 CREATE INDEX idx_orders_status_status_changed_at
@@ -198,6 +203,49 @@ CREATE INDEX idx_orders_status_status_changed_at
 ```
 
 先頭の `status` で検出対象の中間状態に絞り込み、`status_changed_at` で閾値以前の候補を検索する。
+
+#### 顧客向け注文一覧参照
+
+顧客向け注文一覧では、指定された `customer_id` に紐づくすべての注文を取得する。
+
+注文状態による絞り込みは行わず、`created_at DESC, order_id DESC` の順に取得する。
+
+この検索を支援するため、以下の複合 index を使用する。
+
+```sql
+CREATE INDEX idx_orders_customer_created_id
+    ON orders (customer_id, created_at DESC, order_id DESC);
+```
+
+`customer_id` で対象顧客の注文に絞り込み、`created_at` と `order_id` を使用して取得順序およびカーソルによる取得位置を決定する。
+
+#### 運用者向け未完了注文一覧参照
+
+運用者向け注文一覧では、以下の状態にある注文を取得する。
+
+```text
+RECEIVED
+AWAITING_INVENTORY_RESERVATION
+AWAITING_PAYMENT_CONFIRMATION
+```
+
+取得順序は `created_at ASC, order_id ASC` とする。
+
+対象となる注文状態は固定されているため、以下の partial index を使用する。
+
+```sql
+CREATE INDEX idx_orders_incomplete_created_id
+    ON orders (created_at ASC, order_id ASC)
+    WHERE status IN (
+        'RECEIVED',
+        'AWAITING_INVENTORY_RESERVATION',
+        'AWAITING_PAYMENT_CONFIRMATION'
+    );
+```
+
+対象状態にある注文だけを index に含め、`created_at` と `order_id` を使用して取得順序およびカーソルによる取得位置を決定する。
+
+partial index の利用を想定するため、Query の SQL では対象となる注文状態を固定条件として指定する。
 
 ---
 
@@ -413,46 +461,33 @@ OrderCancelled
 - `created_at` は not null
 - `publish_failure_count` は 0 以上
 
-### 主な index 候補
+### index
 
-OutboxPublisher が未配送メッセージを古い順に取得するため、以下の検索を想定する。
+#### 未配送メッセージの取得
 
-```sql
-SELECT *
-FROM outbox_messages
-WHERE status = 'PENDING'
-ORDER BY created_at
-LIMIT :limit
-FOR UPDATE SKIP LOCKED;
-```
+`OutboxMessageProcessingStartProcessor` は、`status = 'PENDING'` の OutboxMessage を `created_at ASC` の順に取得する。
 
-この検索に対する index 候補は以下である。
-
-```text
-index(status, created_at)
-```
-
-一定時間 `PROCESSING` のままになっている OutboxMessage の検索では、以下を想定する。
+この検索を支援するため、以下の複合 index を使用する。
 
 ```sql
-SELECT *
-FROM outbox_messages
-WHERE status = 'PROCESSING'
-  AND processing_started_at < :threshold
-ORDER BY processing_started_at
-LIMIT :limit
-FOR UPDATE SKIP LOCKED;
+CREATE INDEX idx_outbox_messages_status_created_at
+    ON outbox_messages (status, created_at);
 ```
 
-この検索に対する index 候補は以下である。
+#### 長時間 PROCESSING のままになっているメッセージの取得
 
-```text
-index(status, processing_started_at)
+`StaleOutboxMessageRecoveryProcessor` は、`status = 'PROCESSING'` かつ `processing_started_at < :threshold` の OutboxMessage を `processing_started_at ASC` の順に取得する。
+
+この検索を支援するため、以下の複合 index を使用する。
+
+```sql
+CREATE INDEX idx_outbox_messages_status_processing_started_at
+    ON outbox_messages (status, processing_started_at);
 ```
 
-`FOR UPDATE SKIP LOCKED` は Infrastructure 層での実現方法である。
+これらの検索では、複数の Processor が同じ OutboxMessage を取得しないよう、`FOR UPDATE SKIP LOCKED` を使用する。
 
-RabbitMQ への publish 中は、これらの検索で取得した行ロックを保持しない。
+RabbitMQ への publish 中は、候補取得時に使用した行ロックを保持しない。
 
 ### 補足
 
@@ -658,15 +693,7 @@ STUCK_ORDER
 
 同じ `issue_type` と `issue_key` を持つ未解決の問題がすでに存在する場合、新しい `order_inspection_views` レコードを作成しない。
 
-PostgreSQL では、以下の partial unique index を利用する。
-
-```sql
-CREATE UNIQUE INDEX uq_order_inspection_views_unresolved_issue
-ON order_inspection_views (issue_type, issue_key)
-WHERE resolved = false;
-```
-
-この一意制約は、Application 層での重複確認とは別に、同じ未解決の問題がDB上に重複して保存されないための制約として扱う。
+同じ未解決の問題がDB上に重複して保存されないことは、後述の partial unique index によって保証する。
 
 ### suggested_action
 
@@ -720,20 +747,57 @@ resolved_at = StuckOrderDetector の実行時刻
 - `publish_failure_count` は null または 0 以上
 - `(issue_type, issue_key)` は、`resolved = false` のレコード間で一意
 
-### 主な index 候補
+### index
 
-既存の STUCK_ORDER の解消候補検索では、issue_type と resolved を検索条件に利用する。
+#### STUCK_ORDER の解消候補検索
 
-```text
-index(issue_type, resolved)
+`StuckOrderResolutionProcessor` は、`issue_type = 'STUCK_ORDER'` かつ `resolved = false` の Inspection View を対象に、解消候補を検索する。
+
+この検索を支援するため、以下の複合 index を使用する。
+
+```sql
+CREATE INDEX idx_order_inspection_views_issue_type_resolved
+    ON order_inspection_views (issue_type, resolved);
 ```
 
-同じ未解決の問題の重複作成を防ぐため、以下の partial unique index を利用する。
+#### 未解決 Inspection View の一覧参照
+
+運用者向け Inspection 一覧では、`resolved = false` のレコードを `detected_at ASC, id ASC` の順に取得する。
+
+注文IDによる絞り込みは行わず、`order_id` が null のレコードも取得対象とする。
+
+この検索を支援するため、以下の partial index を使用する。
+
+```sql
+CREATE INDEX idx_inspection_unresolved_detected_id
+    ON order_inspection_views (detected_at ASC, id ASC)
+    WHERE resolved = false;
+```
+
+#### 注文に紐づく未解決 Inspection View の検索
+
+運用者向け注文詳細では、対象注文に関連する未解決の Inspection View を取得する。
+
+また、運用者向け注文一覧では、対象注文に未解決の Inspection View が存在するかどうかを SQL の `EXISTS` 条件によって判定する。
+
+StuckOrderDetector も、現在の注文状態に対する未解決の `STUCK_ORDER` が存在するかどうかを確認する。
+
+これらの検索を支援するため、以下の partial index を使用する。
+
+```sql
+CREATE INDEX idx_inspection_unresolved_order
+    ON order_inspection_views (order_id)
+    WHERE resolved = false;
+```
+
+#### 未解決問題の重複記録防止
+
+同じ `issue_type` と `issue_key` を持つ未解決の問題が重複して保存されないよう、以下の partial unique index を使用する。
 
 ```sql
 CREATE UNIQUE INDEX uq_order_inspection_views_unresolved_issue
-ON order_inspection_views (issue_type, issue_key)
-WHERE resolved = false;
+    ON order_inspection_views (issue_type, issue_key)
+    WHERE resolved = false;
 ```
 
 ### 補足
@@ -1208,13 +1272,7 @@ commit
 
 既存の `STUCK_ORDER` の解消確認では `detected_at` の古い順とする。
 
-同じ注文の同じ status に対する未解決の `STUCK_ORDER` がDB上で重複して保存されないことは、以下の partial unique index でも保証する。
-
-```sql
-CREATE UNIQUE INDEX uq_order_inspection_views_unresolved_issue
-ON order_inspection_views (issue_type, issue_key)
-WHERE resolved = false;
-```
+同じ注文の同じ status に対する未解決の `STUCK_ORDER` がDB上で重複して保存されないことは、8章で定義した partial unique index によって保証する。
 
 `StuckOrderDetector` は `Order` 集約の状態を変更しない。
 
