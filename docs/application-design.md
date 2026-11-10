@@ -9,17 +9,17 @@
 本書では、それらを利用して、以下をどのように実現するかを扱う。
 
 - 注文作成
-  - 商品確保結果の反映
-  - 支払い確認結果の反映
-  - 顧客による注文状況確認
-  - 運用者による注文状況、および問題・停滞の確認
-  - 配送対象 DomainEvent の Outbox 保存
-  - RabbitMQ を利用したコンテキスト間の非同期連携
-  - 外部結果メッセージの重複・矛盾・不正の扱い
-  - 同一 `Order` に対する並行更新の制御
-  - stuck order の検出
-  - Inspection View への問題・停滞情報の記録
-  - 注文成立・取消後の後続処理への接続
+- 商品確保結果の反映
+- 支払い確認結果の反映
+- 顧客による注文状況確認
+- 運用者による注文状況、および問題・停滞の確認
+- 配送対象 DomainEvent の Outbox 保存
+- RabbitMQ を利用したコンテキスト間の非同期連携
+- 外部結果メッセージの重複・矛盾・不正の扱い
+- 同一 `Order` に対する並行更新の制御
+- stuck order の検出
+- Inspection View への問題・停滞情報の記録
+- 注文成立・取消後の後続処理への接続
 
 ---
 
@@ -30,20 +30,20 @@
 主な対象は以下である。
 
 - Application Service / Application Component の責務と処理の調整
-  - Repository や message broker など、Application 層から外部へ接続するための Port
-  - トランザクション境界、冪等性、並行更新制御、非同期メッセージ配送などのアプリケーション上の整合性設計
-  - Inventory / Payment / Notification Simulator との連携方法
-  - 顧客・運用者向けの注文状況参照、および問題・停滞情報の扱い
+- Repository や message broker など、Application 層から外部へ接続するための Port
+- トランザクション境界、冪等性、並行更新制御、非同期メッセージ配送などのアプリケーション上の整合性設計
+- Inventory / Payment / Notification Simulator との連携方法
+- 顧客・運用者向けの注文状況参照、および問題・停滞情報の扱い
 
 本書では、以下の具体的な実装詳細は扱わない。
 
 - REST API の endpoint、request、response の詳細
-  - DB テーブルおよびカラムの詳細
-  - Spring Data JPA の mapping 詳細
-  - migration SQL
-  - Docker Compose の詳細
-  - 運用者向け画面 UI
-  - 顧客向け画面 UI
+- DB テーブルおよびカラムの詳細
+- Spring Data JPA の mapping 詳細
+- migration SQL
+- Docker Compose の詳細
+- 運用者向け画面 UI
+- 顧客向け画面 UI
 
 REST API の具体的な仕様は `docs/openapi.yaml` で扱う。
 
@@ -59,26 +59,90 @@ RabbitMQ の exchange、queue、routing key については、コンテキスト
 
 `domain-assumptions.md` から `domain-design.md` までは、Inventory Context、Payment Context、Notification Context を含む注文処理の業務上のモデルを扱っている。
 
-一方、本プロジェクトではすべてのコンテキストを本格的に実装することを目的としない。
+本章では、その業務モデルをアプリケーションとして実現する際に想定するシステム上の前提と、本ポートフォリオにおける実装範囲を定義する。
+
+本プロジェクトでは、実運用を想定したすべての機能や周辺システムを本格的に実装することを目的としない。
 
 Ordering Context を中心的な実装対象とし、Inventory Context、Payment Context、Notification Context は、Ordering Context との境界および非同期連携を確認するための Simulator として簡略化して実装する。
 
-### 3.1 Ordering Context
+また、認証・認可などの周辺機能についても、本来想定する構成を明示したうえで、本ポートフォリオの目的に応じて実装範囲を調整する。
+
+### 3.1 認証・認可
+
+#### 3.1.1 実運用で想定する構成
+
+実運用では、顧客および運用者の認証は Ordering Context の外部にある Identity Provider / Authorization Server が担う構成を想定する。
+
+利用者の認証後、Identity Provider / Authorization Server は Access Token を発行する。
+
+顧客または運用者が利用する Client は、Ordering Context の HTTP API を呼び出す際に、Access Token を HTTP リクエストの `Authorization` header に Bearer Token として付与する。
+
+Ordering Context の HTTP API は Resource Server として Access Token を受け取り、その署名、発行者、有効期限などを検証する。
+
+Access Token には JWT を利用し、検証に成功した JWT から認証済みの利用主体と、その主体に付与された権限を取得する。
+
+概念上の構成は以下とする。
+
+```text
+顧客 / 運用者
+  -> Client
+  -> Identity Provider / Authorization Server
+  -> Access Token
+
+Client
+  -> Authorization: Bearer <Access Token>
+  -> Ordering Context の HTTP API
+
+Ordering Context
+  -> JWT validation
+  -> authenticated principal / authorities
+  -> application processing
+```
+
+顧客向けと運用者向けの HTTP API は、エンドポイントを分けて提供する。各 API へのアクセス可否は、認証済み主体の識別情報および権限に基づいて判断する。
+
+顧客向け処理では、注文処理に必要な顧客識別子を認証済み主体から取得する。また、注文などの業務リソースを参照・操作する際は、対象リソースとの関係に基づいてアクセス可否を判断する。
+
+運用者向け処理では、認証済み主体に付与された権限に基づいて、運用者向け機能へのアクセスを制御する。
+
+Spring Boot においては、Spring Security の Resource Server 機能を利用して Bearer JWT を検証し、認証済み主体および権限をアプリケーションへ提供する構成を想定する。
+
+#### 3.1.2 本ポートフォリオでの実装範囲
+
+本ポートフォリオでは、Ordering Context の注文処理、非同期メッセージング、整合性制御、および問題・停滞の検出を主な実装対象とする。
+
+そのため、以下は実装対象外とする。
+
+- Identity Provider / Authorization Server
+- ユーザー登録およびログイン処理
+- Access Token の発行および更新
+- Spring Security Resource Server による JWT の検証
+- 認証済み主体および権限に基づく実際のアクセス制御
+
+認証および JWT の検証を実装しないため、本ポートフォリオではリクエストから認証済み主体の情報を取得できない。そのため、実運用では認証済み主体から取得する customerId を、注文作成時はリクエストボディから、顧客向け注文詳細・一覧参照時はパスパラメータから受け取る。
+
+また、顧客向けと運用者向けの HTTP API は、実運用で想定する構成と同様にエンドポイントを分けて提供する。ただし、認証・認可を実装しないため、利用者の権限や対象注文との関係に基づくアクセス制御は行わない。
+
+これらは、注文処理や非同期連携の実装に重点を置くための本ポートフォリオにおける実装スコープの調整であり、実運用で想定する認証・認可の構成を変更するものではない。
+
+---
+
+### 3.2 Ordering Context
 
 Ordering Context では、主に以下を実装する。
 
 - 注文作成
-  - 選択された支払い方法を含む `Order` 集約の管理
-  - 商品確保結果の反映
-  - 支払い確認結果の反映
-  - Outbox による配送予定メッセージの永続化
-  - RabbitMQ を利用した非同期連携
-  - ProcessedMessage による受信側冪等性
-  - 楽観ロックによる同一注文への並行更新制御
-  - 外部結果の矛盾・不正の検出
-  - stuck order の検出
-  - 問題・停滞情報の Inspection View への記録
-  - 顧客および運用者による注文状況確認
+- 選択された支払い方法を含む `Order` 集約の管理
+- 商品確保結果の反映
+- 支払い確認結果の反映
+- Outbox による配送予定メッセージの永続化
+- RabbitMQ を利用した非同期連携
+- ProcessedMessage による受信側冪等性
+- 楽観ロックによる同一注文への並行更新制御
+- 外部結果の矛盾・不正の検出
+- stuck order の検出
+- 問題・停滞情報の Inspection View への記録
+- 顧客および運用者による注文状況確認
 
 Ordering Context は、Inventory、Payment、Notification の内部モデルを直接利用しない。
 
@@ -96,7 +160,7 @@ Inventory Simulator および Payment Simulator から Ordering Context への�
 
 ---
 
-### 3.2 Inventory Simulator
+### 3.3 Inventory Simulator
 
 業務上の Inventory Context は、商品の確保、および必要に応じた確保済み商品の解放を担う。
 
@@ -107,16 +171,16 @@ Inventory Simulator および Payment Simulator から Ordering Context への�
 初期実装では、以下に限定する。
 
 - `InventoryReservationRequired` を受信する
-  - 商品確保成功または商品確保失敗をシミュレートする
-  - 商品確保結果を Ordering Context へ返す
-  - 在庫数や予約状態を永続化しない
-  - 確保済み商品の解放を実装しない
+- 商品確保成功または商品確保失敗をシミュレートする
+- 商品確保結果を Ordering Context へ返す
+- 在庫数や予約状態を永続化しない
+- 確保済み商品の解放を実装しない
 
 したがって、支払い確認失敗時に商品解放が必要になるという業務ルールは維持するが、実際の商品解放処理は本プロジェクトの実装対象外とする。
 
 ---
 
-### 3.3 Payment Simulator
+### 3.4 Payment Simulator
 
 注文受付時点で、顧客が注文に利用する支払い方法は選択済みであるものとする。
 
@@ -131,12 +195,12 @@ Payment Context との連携では、対象注文、対象顧客、および選�
 初期実装の Payment Simulator では、以下に限定する。
 
 - `PaymentConfirmationRequired` を受信する
-  - 対象注文、対象顧客、および選択された支払い方法を識別する
-  - 支払い確認成功または支払い確認失敗をシミュレートする
-  - 支払い確認結果を Ordering Context へ返す
-  - 実際の決済サービスには接続しない
-  - 追加認証を伴う支払いフローは実装しない
-  - 支払い方法の登録・変更・管理は実装しない
+- 対象注文、対象顧客、および選択された支払い方法を識別する
+- 支払い確認成功または支払い確認失敗をシミュレートする
+- 支払い確認結果を Ordering Context へ返す
+- 実際の決済サービスには接続しない
+- 追加認証を伴う支払いフローは実装しない
+- 支払い方法の登録・変更・管理は実装しない
 
 支払い確認失敗は、注文成立に必要な支払い上の条件が満たされていないという業務上の結果を表す。
 
@@ -144,7 +208,7 @@ Payment Context との連携では、対象注文、対象顧客、および選�
 
 ---
 
-### 3.4 Notification Simulator
+### 3.5 Notification Simulator
 
 業務上は、注文成立または注文取消後に、その結果を顧客へ知らせる必要がある。
 
@@ -155,11 +219,11 @@ Payment Context との連携では、対象注文、対象顧客、および選�
 本プロジェクトの Notification Simulator では、以下に限定する。
 
 - `OrderConfirmed` または `OrderCancelled` を受信する
-  - 対象顧客への連絡をシミュレートする
-  - 実際の email、SMS、push notification などの外部通知サービスには接続しない
-  - 通知状態を永続化しない
-  - Inbox / Outbox を持たない
-  - 通知成功・通知失敗の結果メッセージを Ordering Context へ返さない
+- 対象顧客への連絡をシミュレートする
+- 実際の email、SMS、push notification などの外部通知サービスには接続しない
+- 通知状態を永続化しない
+- Inbox / Outbox を持たない
+- 通知成功・通知失敗の結果メッセージを Ordering Context へ返さない
 
 初期実装では通知処理を成功扱いとし、ログ出力によってシミュレートする。
 
@@ -167,7 +231,7 @@ Payment Context との連携では、対象注文、対象顧客、および選�
 
 ---
 
-### 3.5 注文状況確認と Inspection View
+### 3.6 注文状況確認と Inspection View
 
 注文状態の正本は `Order` 集約が管理する。
 
@@ -194,44 +258,46 @@ Application Service / Application Component は、Controller、RabbitMQ Listener
 Application Service / Application Component の責務は以下である。
 
 - 必要な集約を Repository から取得する
-  - `Order` 集約の public method を呼び出す
-  - 集約から発生した DomainEvent を取得する
-  - 配送対象 DomainEvent を OutboxMessage に変換する
-  - Order と OutboxMessage を同一トランザクションで保存する
-  - 受信メッセージの重複を検出する
-  - 処理済みメッセージを記録する
-  - 現在状態と受信結果が矛盾する場合に、注文状態を壊さず Inspection View に記録する
-  - invalid message を Inspection View に記録する
-  - stuck order を Inspection View に記録する
-  - 同一 `Order` に対する並行更新競合を、楽観ロックと再試行制御により扱う
-  - 注文状況確認要求に応じて、対象注文の現在状態を取得する
-  - 運用者向け注文状況確認では、対象注文に関連する問題・停滞情報を必要に応じて Inspection View から取得する
+- `Order` 集約の public method を呼び出す
+- 集約から発生した DomainEvent を取得する
+- 配送対象 DomainEvent を OutboxMessage に変換する
+- Order と OutboxMessage を同一トランザクションで保存する
+- 受信メッセージの重複を検出する
+- 処理済みメッセージを記録する
+- 現在状態と受信結果が矛盾する場合に、注文状態を壊さず Inspection View に記録する
+- invalid message を Inspection View に記録する
+- stuck order を Inspection View に記録する
+- 同一 `Order` に対する並行更新競合を、楽観ロックと再試行制御により扱う
+- 顧客向けの注文詳細・一覧参照に必要な情報を取得する
+- 運用者向けの注文詳細・一覧参照に必要な情報を取得する
+- 運用者向けの Inspection 一覧参照に必要な情報を取得する
 
 Application Service は以下を行わない。
 
 - RabbitMQ に直接 publish しない
-  - Inventory / Payment / Notification の具象処理を直接呼ばない
-  - `Order` 集約の内部状態を直接変更しない
-  - 通知結果や商品解放結果を `Order` 集約へ反映しない
-  - メッセージ配送の retry 制御を直接持たない
-  - 楽観ロック競合の retry loop を transaction 内部に持たない
-  - Inspection View を注文状態の正本として扱わない
+- Inventory / Payment / Notification の具象処理を直接呼ばない
+- `Order` 集約の内部状態を直接変更しない
+- 通知結果や商品解放結果を `Order` 集約へ反映しない
+- メッセージ配送の retry 制御を直接持たない
+- 楽観ロック競合の retry loop を transaction 内部に持たない
+- Inspection View を注文状態の正本として扱わない
 
 ---
 
 ## 5. 主要な Application Service / Application Component
 
-更新系の主要な Application Service は以下である。
+Ordering Context では、以下の Application Service を用意する。
 
 ```text
 CreateOrderService
 HandleInventoryReservationResultService
 HandlePaymentConfirmationResultService
+CustomerOrderQueryService
+OperatorOrderQueryService
+OperatorInspectionQueryService
 ```
 
-注文状況確認については、顧客向けと運用者向けで必要な情報が異なるため、それぞれの参照要求を Application 層で調整する。
-
-また、外部 result message の処理では、Application Service の外側に handler と retry executor を置く。
+また、外部 result message の処理や並行更新制御には、以下の Application Component を使用する。
 
 ```text
 InventoryReservationResultHandler
@@ -239,11 +305,7 @@ PaymentConfirmationResultHandler
 OptimisticLockRetryExecutor
 ```
 
-Inspection View への記録は、各 Application Service / Application Component から `OrderInspectionRepository` を通じて行う。
-
-```text
-OrderInspectionRepository
-```
+各 Application Service / Application Component の責務、処理フロー、および利用する Repository について、以下に示す。
 
 ### 5.1 CreateOrderService
 
@@ -252,18 +314,18 @@ OrderInspectionRepository
 注文作成要求には、少なくとも以下を含める。
 
 - 顧客ID
-  - 注文行
-  - 選択された支払い方法を識別するID
+- 注文行
+- 選択された支払い方法を識別するID
 
 責務は以下である。
 
 - `OrderIdGenerator` で `OrderId` を生成する
-  - `Order.create(...)` で注文を作成する
-  - `order.requestInventoryReservation(...)` を呼び出す
-  - `OrderRepository` で Order を保存する
-  - `order.pullDomainEvents()` で DomainEvent を取得する
-  - 配送対象 DomainEvent を OutboxMessage に変換する
-  - `OutboxMessageRepository` で OutboxMessage を保存する
+- `Order.create(...)` で注文を作成する
+- `order.requestInventoryReservation(...)` を呼び出す
+- `OrderRepository` で Order を保存する
+- `order.pullDomainEvents()` で DomainEvent を取得する
+- 配送対象 DomainEvent を OutboxMessage に変換する
+- `OutboxMessageRepository` で OutboxMessage を保存する
 
 処理フローは以下である。
 
@@ -307,15 +369,15 @@ Inventory Simulator の処理自体を完了できなかった場合や、Rabbit
 責務は以下である。
 
 - 受信メッセージの `messageId` を確認する
-  - `ProcessedMessageRepository` で処理済みか確認する
-  - 未処理であれば対象 Order を取得する
-  - 成功の場合は `order.markItemsReserved(...)` を呼び出す
-  - 失敗の場合は `order.cancelDueToInventoryShortage(...)` を呼び出す
-  - Order を保存する
-  - 発生した DomainEvent のうち、配送対象のものを OutboxMessage として保存する
-  - `ProcessedMessage` を保存する
-  - 状態に合わない結果であれば、Order を変更せず `CONFLICTING_MESSAGE` として Inspection View に記録する
-  - message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する
+- `ProcessedMessageRepository` で処理済みか確認する
+- 未処理であれば対象 Order を取得する
+- 成功の場合は `order.markItemsReserved(...)` を呼び出す
+- 失敗の場合は `order.cancelDueToInventoryShortage(...)` を呼び出す
+- Order を保存する
+- 発生した DomainEvent のうち、配送対象のものを OutboxMessage として保存する
+- `ProcessedMessage` を保存する
+- 状態に合わない結果であれば、Order を変更せず `CONFLICTING_MESSAGE` として Inspection View に記録する
+- message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する
 
 この Application Service は、1回分の業務処理を1 transaction として実行する。
 
@@ -381,15 +443,15 @@ Payment Simulator の処理自体を完了できなかった場合や、RabbitMQ
 責務は以下である。
 
 - 受信メッセージの `messageId` を確認する
-  - `ProcessedMessageRepository` で処理済みか確認する
-  - 未処理であれば対象 Order を取得する
-  - 成功の場合は `order.confirmPayment(...)` を呼び出す
-  - 失敗の場合は `order.cancelDueToPaymentFailure(...)` を呼び出す
-  - Order を保存する
-  - 発生した DomainEvent のうち、配送対象のものを OutboxMessage として保存する
-  - `ProcessedMessage` を保存する
-  - 状態に合わない結果であれば、Order を変更せず `CONFLICTING_MESSAGE` として Inspection View に記録する
-  - message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する
+- `ProcessedMessageRepository` で処理済みか確認する
+- 未処理であれば対象 Order を取得する
+- 成功の場合は `order.confirmPayment(...)` を呼び出す
+- 失敗の場合は `order.cancelDueToPaymentFailure(...)` を呼び出す
+- Order を保存する
+- 発生した DomainEvent のうち、配送対象のものを OutboxMessage として保存する
+- `ProcessedMessage` を保存する
+- 状態に合わない結果であれば、Order を変更せず `CONFLICTING_MESSAGE` として Inspection View に記録する
+- message として処理できない場合は、`INVALID_MESSAGE` として Inspection View に記録する
 
 この Application Service は、1回分の業務処理を1 transaction として実行する。
 
@@ -443,25 +505,320 @@ PaymentConfirmationFailed
 
 注文状況参照は、注文状態を変更しない読み取り処理として扱う。
 
-顧客向け注文状況確認では、対象注文を取得し、顧客が自分の注文の現在状態を確認できるようにする。
+顧客向けと運用者向けでは参照目的および提供する情報が異なるため、以下の Application Service を用意する。
 
-運用者向け注文状況確認では、対象注文の現在状態を取得する。
+```text
+CustomerOrderQueryService
+OperatorOrderQueryService
+OperatorInspectionQueryService
+```
 
-さらに、対象注文について未解決の問題または停滞が Inspection View に記録されている場合は、その情報も取得できるようにする。
+注文状態の正本は `Order` 集約が管理する。
 
-注文の現在状態は `Order` が正本であり、Inspection View から注文状態を復元しない。
+参照処理では `Order` 集約を再構築せず、永続化された注文情報から必要な属性を取得し、用途別の Read Model にマッピングする。
 
-処理途中の注文がどこまで進んでいるかは `OrderStatus` によって表現する。
+このため、更新系の `OrderRepository` とは別に、読み取り専用の `OrderQueryRepository` を設ける。
+
+`OrderQueryRepository` は顧客向けと運用者向けで共有するが、それぞれのユースケースに対応する取得メソッドを分離する。
+
+また、注文に紐づく問題だけでなく、注文を特定できない問題も一覧で確認できるようにするため、Inspection View の一覧参照には `OrderInspectionQueryRepository` を使用する。
+
+#### 5.4.1 CustomerOrderQueryService
+
+`CustomerOrderQueryService` は、顧客が自分の注文の現在状態および注文内容を確認するための参照要求を処理する。
+
+注文IDを指定した詳細参照と、顧客に紐づく注文一覧の参照を提供する。
+
+どちらの参照でも `customerId` を使用する。実運用では認証済み主体から取得するが、本ポートフォリオでは認証・認可を実装しないため、リクエストから受け取る。
+
+**注文詳細参照**
+
+注文詳細参照では、`customerId` と `orderId` を指定して対象注文を取得する。
+
+`OrderQueryRepository` から対象注文の情報を取得し、顧客向けの Read Model である `CustomerOrderView` を返す。
+
+処理フローは以下である。
+
+```text
+CustomerOrderQueryService
+  -> OrderQueryRepository.findCustomerOrder(customerId, orderId)
+  -> CustomerOrderView
+```
+
+`CustomerOrderView` は以下の属性を持つ。
+
+```text
+CustomerOrderView
+  orderId
+  paymentMethodId
+  orderLines
+  status
+  statusChangedAt
+  cancellationReason
+```
+
+`orderLines` には、注文に含まれるすべての OrderLine の業務上の属性を含める。
+
+`cancellationReason` は、注文状態が `CANCELLED` の場合のみ設定する。
+
+対象注文が存在しない場合、または指定された `customerId` に紐づかない場合は、取得結果なしとして扱う。
+
+**注文一覧参照**
+
+注文一覧参照では、指定された `customerId` に紐づくすべての注文を取得する。
+
+注文状態による絞り込みは行わず、成立済み、取消済み、処理途中の注文を含める。
+
+処理フローは以下である。
+
+```text
+CustomerOrderQueryService
+  -> OrderQueryRepository.findCustomerOrders(customerId, cursor, fetchLimit)
+  -> List<CustomerOrderSummaryView>
+  -> items / nextCursor
+```
+
+一覧用の Read Model には、詳細参照より少ない属性を持つ `CustomerOrderSummaryView` を使用する。
+
+```text
+CustomerOrderSummaryView
+  orderId
+  status
+  createdAt
+  statusChangedAt
+```
+
+取得順序は以下とする。
+
+```text
+createdAt DESC
+orderId DESC
+```
+
+新しく作成された注文を先に表示する。
+
+同じ `createdAt` を持つ注文が複数存在する場合でも順序が確定するように、`orderId` を第2ソートキーとする。
+
+顧客向けの注文詳細および一覧参照では、Inspection View に記録された運用上の問題・停滞情報は提供しない。
+
+#### 5.4.2 OperatorOrderQueryService
+
+`OperatorOrderQueryService` は、運用者が注文の現在状態、注文内容、および関連する問題・停滞情報を確認するための参照要求を処理する。
+
+注文IDを指定した詳細参照と、処理が完了していない注文一覧の参照を提供する。
+
+**注文詳細参照**
+
+`OrderQueryRepository` から対象注文の情報と、それに関連する未解決の Inspection View を取得し、運用者向けの Read Model である `OperatorOrderView` を返す。
+
+処理フローは以下である。
+
+```text
+OperatorOrderQueryService
+  -> OrderQueryRepository.findOperatorOrder(orderId)
+  -> OperatorOrderView
+```
+
+`OperatorOrderView` は以下の属性を持つ。
+
+```text
+OperatorOrderView
+  orderId
+  paymentMethodId
+  orderLines
+  status
+  statusChangedAt
+  cancellationReason
+  inspectionIssues: List<InspectionIssueView>
+```
+
+注文に関する属性は `CustomerOrderView` と同じものを提供する。
+
+`inspectionIssues` には、対象注文に関連する未解決の Inspection View を含める。
+
+`InspectionIssueView` は以下の属性を持つ。
+
+```text
+InspectionIssueView
+  id
+  issueType
+  issueReason
+  eventType
+  outboxMessageId
+  messageId
+  consumerName
+  publishFailureCount
+  lastError
+  detectedAt
+  suggestedAction
+```
+
+Inspection View は `resolved = false` のもののみを取得するため、`resolved` および `resolvedAt` は `InspectionIssueView` に含めない。
+
+また、`issueKey` は問題の識別・重複防止に使用する内部属性であるため、返却対象から除外する。
+
+問題種別によって値が存在しない属性は null とし、JSONレスポンスでは null 属性を省略する。
+
+対象注文に未解決の Inspection View が存在しない場合、`inspectionIssues` は空の List とする。
+
+対象注文が存在しない場合は、取得結果なしとして扱う。
+
+注文の現在状態は注文情報から取得し、Inspection View から復元しない。
+
+**注文一覧参照**
+
+運用者向け注文一覧では、処理が完了していない注文を取得する。
+
+対象となる注文状態は以下とする。
 
 ```text
 RECEIVED
 AWAITING_INVENTORY_RESERVATION
 AWAITING_PAYMENT_CONFIRMATION
-CONFIRMED
-CANCELLED
 ```
 
-顧客向け・運用者向けに具体的にどの属性を返すか、および REST API の形式は後続の設計で扱う。
+`CONFIRMED` および `CANCELLED` の注文は一覧対象から除外する。
+
+処理対象を固定するため、リクエストによる注文状態の絞り込みは提供しない。
+
+処理フローは以下である。
+
+```text
+OperatorOrderQueryService
+  -> OrderQueryRepository.findIncompleteOrders(cursor, fetchLimit)
+  -> List<OperatorOrderSummaryView>
+  -> items / nextCursor
+```
+
+一覧用の Read Model には `OperatorOrderSummaryView` を使用する。
+
+```text
+OperatorOrderSummaryView
+  orderId
+  status
+  createdAt
+  statusChangedAt
+  hasUnresolvedIssue
+```
+
+`hasUnresolvedIssue` は、対象注文に関連する `resolved = false` の Inspection View が1件以上存在する場合に `true` とする。
+
+取得順序は以下とする。
+
+```text
+createdAt ASC
+orderId ASC
+```
+
+作成日時が古い注文から取得し、長時間処理が完了していない可能性のある注文を先に確認できるようにする。
+
+同じ `createdAt` を持つ注文については、`orderId` で順序を確定する。
+
+#### 5.4.3 OperatorInspectionQueryService
+
+`OperatorInspectionQueryService` は、運用者が注文処理中に検出された未解決の問題・停滞を一覧で確認するための参照要求を処理する。
+
+`OrderInspectionQueryRepository` から `resolved = false` の Inspection View を取得し、一覧用の Read Model である `InspectionIssueSummaryView` を返す。
+
+注文IDによる絞り込みは行わない。
+
+Inspection View には、不正なメッセージの受信など、対象注文を特定できない問題も記録される。そのため、`orderId` が null のレコードも一覧対象に含める。
+
+処理フローは以下である。
+
+```text
+OperatorInspectionQueryService
+  -> OrderInspectionQueryRepository.findUnresolvedIssues(cursor, fetchLimit)
+  -> List<InspectionIssueSummaryView>
+  -> items / nextCursor
+```
+
+`InspectionIssueSummaryView` は以下の属性を持つ。
+
+```text
+InspectionIssueSummaryView
+  id
+  orderId
+  orderStatus
+  issueType
+  issueReason
+  detectedAt
+```
+
+`orderStatus` は、Inspection View に保存された問題検出時点の注文状態を表す。
+
+問題検出時に注文状態を取得できなかった場合は、`orderStatus` を null とする。
+
+取得順序は以下とする。
+
+```text
+detectedAt ASC
+id ASC
+```
+
+検出日時が古い問題から取得し、未解決のまま長期間残っている問題を先に確認できるようにする。
+
+同じ `detectedAt` を持つ問題については、`id` で順序を確定する。
+
+なお、`resolved = false` は Inspection View が未解決として記録されていることを表す。問題検出後に注文状態などが変化していても、Inspection View の解消処理が行われるまでは一覧に残る場合がある。
+
+#### 5.4.4 一覧参照のページネーション
+
+3種類の一覧参照には、Keyset Pagination に基づくカーソル方式を使用する。
+
+リクエストでは以下を受け取る。
+
+```text
+limit
+cursor（省略可能）
+```
+
+`limit` は1ページで返す最大件数を指定する。
+
+`cursor` は次の取得位置を指定するための不透明な文字列とし、初回取得では省略する。
+
+レスポンスは以下の構造とする。
+
+```text
+items
+nextCursor
+```
+
+`items` には取得した一覧用 Read Model を格納する。
+
+次ページが存在する場合は `nextCursor` を設定し、存在しない場合は null とする。
+
+ページ境界を判定するため、Repository からは要求件数より1件多い `limit + 1` 件を取得する。
+
+取得件数が `limit` を超える場合は、返却対象を先頭の `limit` 件とし、返却した最後のレコードのソートキーから次のカーソルを生成する。
+
+カーソルに含めるソートキーは以下とする。
+
+```text
+顧客向け注文一覧
+  createdAt
+  orderId
+
+運用者向け注文一覧
+  createdAt
+  orderId
+
+運用者向けInspection一覧
+  detectedAt
+  id
+```
+
+カーソルはこれらの値を Base64URL 形式でエンコードした文字列とする。
+
+次ページの取得では、カーソルに含まれるソートキーを条件として、前ページの最終レコードより後に位置するレコードを検索する。
+
+降順の顧客向け注文一覧では、カーソルのソートキーより小さい値を取得する。
+
+昇順の運用者向け注文一覧およびInspection一覧では、カーソルのソートキーより大きい値を取得する。
+
+なお、複数ページにわたる参照で同一時点のスナップショットを保証するものではない。ページ間で注文状態やInspection Viewの解消状態が変化した場合、各ページは取得時点のデータに基づいて返される。
+
+カーソルの形式およびリクエスト・レスポンスの具体的な仕様は `docs/openapi.yaml` で定義する。
 
 ---
 
@@ -541,10 +898,10 @@ retry 後に、最新の `Order` 状態が result message を受け入れられ�
 そのため、楽観ロック最大 retry 超過時には以下を行わない。
 
 - `Order` の更新
-  - OutboxMessage の保存
-  - `ProcessedMessage` の保存
-  - Inspection View への記録
-  - `CONFLICTING_MESSAGE` としての記録
+- OutboxMessage の保存
+- `ProcessedMessage` の保存
+- Inspection View への記録
+- `CONFLICTING_MESSAGE` としての記録
 
 対象 transaction は rollback されるため、`Order`、OutboxMessage、ProcessedMessage、Inspection View は更新されない。
 
@@ -582,7 +939,7 @@ public interface OrderRepository {
 }
 ```
 
-`findById(...)` は、更新系 Application Service における集約取得だけでなく、注文状況参照にも利用する。
+`findById(...)` は、注文状態を更新する Application Service など、`Order` 集約を必要とする処理で利用する。注文状況参照には、読み取り専用の Query Repository を使用する。
 
 `OrderRepository` は ID 採番を行わない。
 
@@ -594,7 +951,99 @@ ID 採番は `OrderIdGenerator` の責務とする。
 
 ---
 
-### 6.2 OrderIdGenerator
+### 6.2 OrderQueryRepository
+
+`OrderQueryRepository` は、顧客向けおよび運用者向けの注文状況参照に必要な情報を取得する。
+
+`OrderRepository` が `Order` 集約の取得・保存を担うのに対し、`OrderQueryRepository` は参照に必要な属性のみを取得し、用途別の Read Model にマッピングする。
+
+顧客向けと運用者向けで Repository を共有するが、取得する情報が異なるため、メソッドを分離する。
+
+```java
+public interface OrderQueryRepository {
+    Optional<CustomerOrderView> findCustomerOrder(
+        CustomerId customerId,
+        OrderId orderId
+    );
+
+    Optional<OperatorOrderView> findOperatorOrder(OrderId orderId);
+
+    List<CustomerOrderSummaryView> findCustomerOrders(
+        CustomerId customerId,
+        OrderListCursor cursor,
+        int fetchLimit
+    );
+
+    List<OperatorOrderSummaryView> findIncompleteOrders(
+        OrderListCursor cursor,
+        int fetchLimit
+    );
+}
+```
+
+#### 注文詳細参照
+
+`findCustomerOrder(...)` は、指定された `customerId` と `orderId` の両方に一致する注文の情報と OrderLine を取得し、`CustomerOrderView` として返す。
+
+`findOperatorOrder(...)` は、対象注文の情報と OrderLine に加え、対象注文に関連する未解決の Inspection View を取得し、`OperatorOrderView` として返す。
+
+いずれも対象注文が存在しない場合は `Optional.empty()` を返す。
+
+実装には jOOQ を使用し、必要な属性を選択して Read Model に直接マッピングする。`Order` 集約の再構築は行わない。
+
+注文に紐づく複数の OrderLine は、jOOQ の `MULTISET` を使用して取得し、`List<OrderLineView>` にマッピングする。
+
+運用者向けでは、さらに対象注文に関連する未解決の Inspection View を `MULTISET` で取得し、`List<InspectionIssueView>` にマッピングする。
+
+これにより、OrderLine と Inspection View がそれぞれ複数存在する場合でも、親となる注文1件に対して、それぞれのコレクションをネストした Read Model を構築する。
+
+Inspection View は `orderId` が対象注文と一致し、かつ `resolved = false` のもののみを取得する。
+
+`orderId` が null の Inspection View は、注文IDを指定する詳細参照では取得しない。
+
+#### 注文一覧参照
+
+`findCustomerOrders(...)` は、指定された `customerId` に紐づくすべての注文を取得し、`CustomerOrderSummaryView` として返す。
+
+取得順序は `createdAt DESC, orderId DESC` とする。
+
+`findIncompleteOrders(...)` は、`RECEIVED`、`AWAITING_INVENTORY_RESERVATION`、`AWAITING_PAYMENT_CONFIRMATION` の状態にある注文を取得し、`OperatorOrderSummaryView` として返す。
+
+取得順序は `createdAt ASC, orderId ASC` とする。
+
+いずれも一覧参照に必要な属性のみを取得し、OrderLine は取得しない。
+
+`OperatorOrderSummaryView.hasUnresolvedIssue` は、対象注文に `resolved = false` の Inspection View が存在するかどうかを、SQL の `EXISTS` 条件によって取得する。
+
+Inspection View の全件取得や、`Order` 集約の再構築は行わない。
+
+#### カーソルによる取得位置の指定
+
+一覧参照では、`OrderListCursor` により取得位置を指定する。
+
+```text
+OrderListCursor
+  createdAt
+  orderId
+```
+
+`cursor` が null の場合は、一覧の先頭から取得する。
+
+顧客向け注文一覧では、カーソルに含まれる `createdAt` と `orderId` より小さいソートキーを持つレコードを取得する。
+
+運用者向け注文一覧では、カーソルに含まれる `createdAt` と `orderId` より大きいソートキーを持つレコードを取得する。
+
+`fetchLimit` は取得するレコード数の上限であり、Application Service からページサイズに1を加えた値が渡される。
+
+Repository は取得したレコードを指定された順序で返す。
+
+Application Service は取得件数から次ページの有無を判定し、返却する最後のレコードのソートキーから `nextCursor` を生成する。
+
+`OrderQueryRepository` は読み取り専用とし、注文状態および Inspection View の更新は行わない。
+
+---
+
+### 6.3 OrderIdGenerator
 
 `OrderIdGenerator` は注文IDを生成する。
 
@@ -610,7 +1059,7 @@ public interface OrderIdGenerator {
 
 ---
 
-### 6.3 OutboxMessageIdGenerator
+### 6.4 OutboxMessageIdGenerator
 
 `OutboxMessageIdGenerator` は OutboxMessage ID を生成する。
 
@@ -628,7 +1077,7 @@ OutboxMessage は ID の生成方法を知らない。
 
 ---
 
-### 6.4 OrderInspectionIdGenerator
+### 6.5 OrderInspectionIdGenerator
 
 `OrderInspectionIdGenerator` は Inspection View ID を生成する。
 
@@ -644,7 +1093,7 @@ public interface OrderInspectionIdGenerator {
 
 ---
 
-### 6.5 OutboxProcessingTokenGenerator
+### 6.6 OutboxProcessingTokenGenerator
 
 `OutboxProcessingTokenGenerator` は、OutboxMessage の処理試行を識別する token を生成する。
 
@@ -660,7 +1109,7 @@ OutboxMessage は token の生成方法を知らない。
 
 ---
 
-### 6.6 OutboxMessageRepository
+### 6.7 OutboxMessageRepository
 
 `OutboxMessageRepository` は、OutboxMessage の取得および永続化を担う Application Port である。
 
@@ -690,7 +1139,7 @@ OutboxMessage は、配送対象 DomainEvent を RabbitMQ に publish するた�
 
 ---
 
-### 6.7 ProcessedMessageRepository
+### 6.8 ProcessedMessageRepository
 
 `ProcessedMessageRepository` は、受信済みメッセージの処理済み記録を管理する。
 
@@ -710,7 +1159,7 @@ public interface ProcessedMessageRepository {
 
 ---
 
-### 6.8 OrderInspectionRepository
+### 6.9 OrderInspectionRepository
 
 `OrderInspectionRepository` は、Inspection View の保存、同一 issue の重複確認、および解消確認対象となる `STUCK_ORDER` の検索を担う。
 
@@ -754,7 +1203,59 @@ STUCK_ORDER
 
 ---
 
-### 6.9 Stuck order candidate search
+### 6.10 OrderInspectionQueryRepository
+
+`OrderInspectionQueryRepository` は、運用者向けの未解決Inspection一覧参照に必要な情報を取得する。
+
+`OrderInspectionRepository` が Inspection View の保存、重複確認、および解消処理に必要な検索を担うのに対し、`OrderInspectionQueryRepository` は一覧表示に必要な属性のみを取得し、Read Model にマッピングする。
+
+```java
+public interface OrderInspectionQueryRepository {
+    List<InspectionIssueSummaryView> findUnresolvedIssues(
+        InspectionListCursor cursor,
+        int fetchLimit
+    );
+}
+```
+
+`findUnresolvedIssues(...)` は、`resolved = false` の Inspection View を取得し、`InspectionIssueSummaryView` として返す。
+
+注文IDによる絞り込みは行わず、`orderId` が null のレコードも取得する。
+
+`orderStatus` は `order_inspection_views.order_status` から取得し、注文の現在状態を取得するためのJOINは行わない。
+
+実装には jOOQ を使用し、必要な属性のみを Read Model に直接マッピングする。`OrderInspectionView` の再構築は行わない。
+
+取得順序は以下とする。
+
+```text
+detectedAt ASC
+id ASC
+```
+
+一覧参照では、`InspectionListCursor` により取得位置を指定する。
+
+```text
+InspectionListCursor
+  detectedAt
+  id
+```
+
+`cursor` が null の場合は、一覧の先頭から取得する。
+
+カーソルが指定された場合は、`detectedAt` と `id` の組み合わせがカーソルのソートキーより大きいレコードを取得する。
+
+`fetchLimit` は取得するレコード数の上限であり、Application Service からページサイズに1を加えた値が渡される。
+
+Repository は取得したレコードを指定された順序で返す。
+
+Application Service は取得件数から次ページの有無を判定し、返却する最後のレコードのソートキーから `nextCursor` を生成する。
+
+`OrderInspectionQueryRepository` は読み取り専用とし、Inspection View の記録内容および解消状態を変更しない。
+
+---
+
+### 6.11 Stuck order candidate search
 
 `OrderRepository` は、`StuckOrderDetector` が滞留候補を batch 取得するための最小限の検索 Port を持つ。
 
@@ -883,9 +1384,9 @@ ItemsReserved
 
 - `StaleOutboxMessageRecoveryProcessor`  
   一定時間 `PROCESSING` のままになっている OutboxMessage を `PENDING` に戻し、再び配送可能な状態にする
-  - `OutboxMessageProcessingStartProcessor`  
+- `OutboxMessageProcessingStartProcessor`  
     `PENDING` の OutboxMessage を取得し、`processingToken` を設定して `PROCESSING` に更新する
-  - `OutboxMessagePublishProcessor`  
+- `OutboxMessagePublishProcessor`  
     `PROCESSING` の OutboxMessage を RabbitMQ へ配送し、その結果を保存する
 
 `OutboxPublisher` 自身は OutboxMessage の状態更新や RabbitMQ への publish を直接行わず、それぞれを担当する Processor を呼び出す。
@@ -981,10 +1482,10 @@ RabbitMQ は message の配送を担うが、業務処理や永続化処理は�
 RabbitMQ は以下を行わない。
 
 - OutboxMessage を自動的に読み取らない
-  - ProcessedMessage を自動的に保存しない
-  - Order の状態遷移を判断しない
-  - 業務ルールを判断しない
-  - Inspection View を更新しない
+- ProcessedMessage を自動的に保存しない
+- Order の状態遷移を判断しない
+- 業務ルールを判断しない
+- Inspection View を更新しない
 
 Outbox と RabbitMQ の間は `OutboxPublisher` が接続する。
 
@@ -1082,31 +1583,31 @@ Ordering Context は publisher として、`ordering.events` を宣言する。
 Inventory Simulator は、Ordering Context からの商品確保要求を受信する consumer である。
 
 - `inventory.inventory-reservation-required.queue` を宣言する
-  - この queue を `ordering.events` の `inventory.reservation.required` に binding する
-  - `ordering.events` は Ordering Context が所有するため、Inventory Simulator では宣言しない
+- この queue を `ordering.events` の `inventory.reservation.required` に binding する
+- `ordering.events` は Ordering Context が所有するため、Inventory Simulator では宣言しない
 
 また、Inventory Simulator は商品確保結果の publisher として `inventory.events` を宣言する。
 
 Payment Simulator は、Ordering Context からの支払い確認要求を受信する consumer である。
 
 - `payment.payment-confirmation-required.queue` を宣言する
-  - この queue を `ordering.events` の `payment.confirmation.required` に binding する
-  - `ordering.events` は Ordering Context が所有するため、Payment Simulator では宣言しない
+- この queue を `ordering.events` の `payment.confirmation.required` に binding する
+- `ordering.events` は Ordering Context が所有するため、Payment Simulator では宣言しない
 
 また、Payment Simulator は支払い確認結果の publisher として `payment.events` を宣言する。
 
 Notification Simulator は、注文成立・取消イベントを受信する consumer である。
 
 - `notification.order-events.queue` を宣言する
-  - この queue を `ordering.events` の `order.confirmed` と `order.cancelled` に binding する
-  - `ordering.events` は Ordering Context が所有するため、Notification Simulator では宣言しない
+- この queue を `ordering.events` の `order.confirmed` と `order.cancelled` に binding する
+- `ordering.events` は Ordering Context が所有するため、Notification Simulator では宣言しない
 
 Notification Simulator は初期実装では publisher ではないため、Notification が所有する exchange は持たない。
 
 Ordering Context は、Inventory Simulator と Payment Simulator から結果を受信する consumer として、次の queue と binding を宣言する。
 
 - `ordering.inventory-reservation-results.queue` を `inventory.events` の `inventory.reservation.succeeded` / `inventory.reservation.failed` に binding する
-  - `ordering.payment-confirmation-results.queue` を `payment.events` の `payment.confirmation.succeeded` / `payment.confirmation.failed` に binding する
+- `ordering.payment-confirmation-results.queue` を `payment.events` の `payment.confirmation.succeeded` / `payment.confirmation.failed` に binding する
 
 `inventory.events` は Inventory Simulator が publisher として所有し、`payment.events` は Payment Simulator が publisher として所有する。
 
@@ -1131,18 +1632,18 @@ Listener の責務は薄く保つ。
 Listener が行うことは以下である。
 
 - RabbitMQ message を受信する
-  - message payload を Application Service 用の command / message object に変換する
-  - 外部 result message の場合は Result Handler を呼び出す
-  - Simulator が受信する message の場合は、対応する Simulator component を呼び出す
+- message payload を Application Service 用の command / message object に変換する
+- 外部 result message の場合は Result Handler を呼び出す
+- Simulator が受信する message の場合は、対応する Simulator component を呼び出す
 
 Listener が行わないことは以下である。
 
 - `Order` 集約を直接操作しない
-  - トランザクション境界を持たない
-  - 冪等性判定を自分で完結しない
-  - 業務状態遷移を判断しない
-  - Inspection View の issue 判定を自分で完結しない
-  - 楽観ロック競合の retry loop を持たない
+- トランザクション境界を持たない
+- 冪等性判定を自分で完結しない
+- 業務状態遷移を判断しない
+- Inspection View の issue 判定を自分で完結しない
+- 楽観ロック競合の retry loop を持たない
 
 例:
 
@@ -1363,13 +1864,19 @@ commit
 
 ### 12.4 注文状況参照
 
-顧客向け・運用者向けの注文状況参照は、注文状態を変更しない読み取り処理である。
+顧客向け・運用者向けの注文状況参照およびInspection一覧参照は、注文状態やInspection Viewを変更しない読み取り処理である。
 
-顧客向け参照では、対象 Order の現在状態を取得する。
+注文詳細参照では、対象注文の情報を取得し、顧客向けまたは運用者向けの Read Model として返す。
 
-運用者向け参照では、対象 Order の現在状態を取得し、必要に応じて対象注文に関連する未解決の Inspection View を取得する。
+顧客向け注文一覧では、指定された顧客に紐づく注文を取得する。
 
-これらの処理では、OutboxMessage や ProcessedMessage を作成しない。
+運用者向け注文一覧では、処理が完了していない注文を取得する。
+
+運用者向けInspection一覧では、注文との関連付けの有無にかかわらず、未解決として記録されているInspection Viewを取得する。
+
+これらの読み取り処理では、`Order` 集約や `OrderInspectionView` を更新対象として再構築せず、Query Repositoryから必要な属性のみを取得する。
+
+また、OutboxMessage や ProcessedMessage は作成しない。
 
 ---
 
@@ -1414,10 +1921,10 @@ message として処理できない場合は、`INVALID_MESSAGE` として Inspe
 例:
 
 - 必須項目が欠落している
-  - message type が未知である
-  - payload の形式が不正である
-  - 対象 orderId が存在しない
-  - 値オブジェクトを生成できない値が含まれている
+- message type が未知である
+- payload の形式が不正である
+- 対象 orderId が存在しない
+- 値オブジェクトを生成できない値が含まれている
 
 `messageId` と `consumerName` を取得できる場合は、同一 message の再処理を避けるために `ProcessedMessage` も保存する。
 
@@ -1546,8 +2053,8 @@ RabbitMQ などの message broker では、同じ message が再配送される�
 例えば、以下の結果は受け入れない。
 
 - 取消済み注文に対する商品確保成功
-  - 取消済み注文に対する支払い確認成功
-  - 成立済み注文に対する支払い確認失敗
+- 取消済み注文に対する支払い確認成功
+- 成立済み注文に対する支払い確認失敗
 
 このように現在の `Order` 状態と整合しない結果を受け取った場合、`Order` 集約は `DomainException` を発生させる。
 
@@ -1564,10 +2071,10 @@ Application Service はこれを単なるシステムエラーとは扱わず、
 例えば、以下のような場合が該当する。
 
 - 必須項目が欠落している
-  - message type が未知である
-  - payload の形式が不正である
-  - 対象の orderId が存在しない
-  - 値オブジェクトを生成できない値が含まれている
+- message type が未知である
+- payload の形式が不正である
+- 対象の orderId が存在しない
+- 値オブジェクトを生成できない値が含まれている
 
 このような message を受信した場合、注文状態には反映せず、Inspection View に `INVALID_MESSAGE` を記録する。
 
@@ -1722,7 +2229,7 @@ Inspection View には、運用上確認すべき問題または停滞を記録�
 
 ### 15.1 顧客向け注文状況確認
 
-顧客向け注文状況確認では、対象注文の `Order` から現在状態を取得する。
+顧客向け注文状況確認では、対象注文の現在状態を確認できるようにする。
 
 顧客は、自分の注文が以下のどの状態にあるかを確認できる。
 
@@ -1736,31 +2243,25 @@ CANCELLED
 
 これらの `OrderStatus` によって、注文が成立済み、取消済み、処理途中のどれにあるか、および処理途中の場合は現在どの段階にあるかを表現する。
 
-顧客向けに商品、数量、取消理由などのどの属性まで提供するかは、API設計で扱う。
+注文IDを指定した詳細参照では、対象注文の現在状態と注文内容を提供する。
+
+注文一覧参照では、指定された顧客に紐づくすべての注文を対象とし、注文の作成日時が新しいものから順に提供する。
+
+顧客向け参照では、Inspection View に記録された運用上の問題・停滞情報は提供しない。
 
 ---
 
 ### 15.2 運用者向け注文状況確認
 
-運用者向け注文状況確認でも、注文の現在状態は `Order` から取得する。
+運用者向け注文状況確認では、注文の現在状態に加え、必要に応じて問題・停滞情報を確認できるようにする。
 
-成立済み、取消済み、処理途中を含む対象注文を確認できるようにする。
+注文IDを指定した詳細参照では、成立済み、取消済み、処理途中を含む対象注文の現在状態と、関連する未解決のInspection Viewを提供する。
 
-対象注文に問題または停滞がある場合は、Inspection View からその情報を取得する。
+一方、注文一覧参照では、処理が完了していない注文を対象とし、作成日時が古いものから順に提供する。
 
-```text
-Order
-  -> 現在の注文状態
+一覧には、対象注文に未解決のInspection Viewが存在するかを示す情報も含める。
 
-OrderInspectionView
-  -> 問題・停滞が存在する場合の補助情報
-```
-
-したがって、Inspection View が存在しない正常な注文も運用者向け注文状況確認の対象となる。
-
-処理の現在位置は `OrderStatus` によって判断できるため、注文状態とは別に独立した進行状態を管理しない。
-
-運用者に提供する具体的な属性は後続のAPI設計で扱う。
+また、Inspection View の一覧も参照できるようにする。これにより、特定の注文に紐づかない問題も確認できる。
 
 ---
 
@@ -1775,20 +2276,20 @@ Command 処理、OutboxPublisher、StuckOrderDetector などが検出した問�
 代表的な項目は以下である。
 
 - orderId
-  - orderStatus
-  - issueType
-  - issueKey
-  - issueReason
-  - eventType
-  - outboxMessageId
-  - messageId
-  - consumerName
-  - publishFailureCount
-  - lastError
-  - detectedAt
-  - suggestedAction
-  - resolved
-  - resolvedAt
+- orderStatus
+- issueType
+- issueKey
+- issueReason
+- eventType
+- outboxMessageId
+- messageId
+- consumerName
+- publishFailureCount
+- lastError
+- detectedAt
+- suggestedAction
+- resolved
+- resolvedAt
 
 ---
 
