@@ -14,6 +14,13 @@ import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
+import jakarta.validation.ConstraintViolationException;
+
+import io.github._hey.order_processing_platform.ordering.application.exception.InvalidOrderListCursorException;
+import io.github._hey.order_processing_platform.ordering.application.exception.InvalidOrderListLimitException;
+import io.github._hey.order_processing_platform.ordering.application.exception.OrderNotFoundException;
 
 @RestControllerAdvice
 public class RestExceptionHandler {
@@ -61,6 +68,56 @@ public class RestExceptionHandler {
         );
     }
 
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ApiProblemDetails> handleConstraintViolation(ConstraintViolationException exception) {
+        List<ValidationError> errors = exception.getConstraintViolations().stream()
+                .map(violation -> new ValidationError(validationMessage(violation.getMessage()), null))
+                .toList();
+        return problemResponse(
+                HttpStatus.BAD_REQUEST,
+                "/problems/validation-error",
+                "Request validation failed",
+                "One or more request parameters are invalid.",
+                errors
+        );
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiProblemDetails> handleArgumentTypeMismatch(
+            MethodArgumentTypeMismatchException exception
+    ) {
+        return problemResponse(
+                HttpStatus.BAD_REQUEST,
+                "/problems/validation-error",
+                "Request validation failed",
+                "One or more request parameters are invalid.",
+                List.of(new ValidationError(validationMessage(typeMismatchMessage(exception.getName())), null))
+        );
+    }
+
+    @ExceptionHandler({InvalidOrderListCursorException.class, InvalidOrderListLimitException.class,
+            InvalidRequestParameterException.class})
+    public ResponseEntity<ApiProblemDetails> handleInvalidParameter(RuntimeException exception) {
+        return problemResponse(
+                HttpStatus.BAD_REQUEST,
+                "/problems/validation-error",
+                "Request validation failed",
+                "One or more request parameters are invalid.",
+                List.of(new ValidationError(validationMessage(exception.getMessage()), null))
+        );
+    }
+
+    @ExceptionHandler(OrderNotFoundException.class)
+    public ResponseEntity<ApiProblemDetails> handleOrderNotFound(OrderNotFoundException exception) {
+        return problemResponse(
+                HttpStatus.NOT_FOUND,
+                "/problems/order-not-found",
+                "Order not found",
+                "The specified order was not found.",
+                null
+        );
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiProblemDetails> handleUnexpected(Exception exception) throws Exception {
         if (exception instanceof ErrorResponse) {
@@ -91,6 +148,13 @@ public class RestExceptionHandler {
 
     private static String validationMessage(String message) {
         return message == null || message.isBlank() ? "Invalid request field." : message;
+    }
+
+    private static String typeMismatchMessage(String parameterName) {
+        if ("limit".equals(parameterName)) {
+            return "limit must be an integer";
+        }
+        return null;
     }
 
     private static String toJsonPointer(String fieldPath) {
