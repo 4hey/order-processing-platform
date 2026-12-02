@@ -38,6 +38,10 @@ CREATE INDEX idx_order_inspection_views_resolved_detected_at
 CREATE INDEX idx_order_inspection_views_order_detected_at
     ON order_inspection_views (order_id, detected_at);
 
+CREATE INDEX idx_inspection_unresolved_order
+    ON order_inspection_views (order_id)
+    WHERE resolved = FALSE;
+
 CREATE INDEX idx_order_inspection_views_issue_type_resolved
     ON order_inspection_views (issue_type, resolved);
 

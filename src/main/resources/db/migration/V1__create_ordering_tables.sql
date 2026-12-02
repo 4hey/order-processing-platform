@@ -38,6 +38,10 @@ CREATE INDEX idx_orders_status_status_changed_at
 CREATE INDEX idx_orders_customer_created_id
     ON orders (customer_id, created_at DESC, order_id DESC);
 
+CREATE INDEX idx_orders_incomplete_created_id
+    ON orders (created_at ASC, order_id ASC)
+    WHERE status IN ('RECEIVED', 'AWAITING_INVENTORY_RESERVATION', 'AWAITING_PAYMENT_CONFIRMATION');
+
 CREATE TABLE order_lines (
     order_id VARCHAR(100) NOT NULL,
     line_no INTEGER NOT NULL,
