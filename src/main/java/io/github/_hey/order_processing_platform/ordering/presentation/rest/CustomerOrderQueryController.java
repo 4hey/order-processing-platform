@@ -1,7 +1,5 @@
 package io.github._hey.order_processing_platform.ordering.presentation.rest;
 
-import java.util.UUID;
-
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -35,7 +33,7 @@ public class CustomerOrderQueryController {
             @PathVariable @NotBlank(message = "customerId is required") String customerId,
             @PathVariable String orderId
     ) {
-        String normalizedOrderId = normalizeOrderId(orderId);
+        String normalizedOrderId = OrderIdPathNormalizer.normalize(orderId);
         return ResponseEntity.ok(toResponse(customerOrderQueryService.getOrder(customerId, normalizedOrderId)));
     }
 
@@ -72,15 +70,4 @@ public class CustomerOrderQueryController {
         );
     }
 
-    private static String normalizeOrderId(String orderId) {
-        try {
-            UUID uuid = UUID.fromString(orderId);
-            if (!uuid.toString().equalsIgnoreCase(orderId)) {
-                throw new IllegalArgumentException();
-            }
-            return uuid.toString();
-        } catch (IllegalArgumentException exception) {
-            throw new InvalidRequestParameterException("orderId must be a valid UUID");
-        }
-    }
 }

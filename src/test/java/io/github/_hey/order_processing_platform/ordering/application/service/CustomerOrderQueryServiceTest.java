@@ -3,6 +3,7 @@ package io.github._hey.order_processing_platform.ordering.application.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -58,7 +59,7 @@ class CustomerOrderQueryServiceTest {
                 "order-001", "CONFIRMED", Instant.parse("2026-01-01T00:00:00Z"),
                 Instant.parse("2026-01-02T00:00:00Z")
         ));
-        given(repository.findCustomerOrders(any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+        given(repository.findCustomerOrders(any(), any(), anyInt()))
                 .willReturn(views);
 
         var result = service.listOrders("customer-001", null, null);
@@ -71,7 +72,7 @@ class CustomerOrderQueryServiceTest {
 
     @Test
     void returnsEmptyOrderListWhenNoOrdersExist() {
-        given(repository.findCustomerOrders(any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+        given(repository.findCustomerOrders(any(), any(), anyInt()))
                 .willReturn(List.of());
 
         var result = service.listOrders("customer-001", null, null);
@@ -90,7 +91,7 @@ class CustomerOrderQueryServiceTest {
                 new CustomerOrderSummaryView("order-002", "CONFIRMED", createdAt, createdAt.plusSeconds(1)),
                 new CustomerOrderSummaryView("order-001", "CONFIRMED", createdAt, createdAt.plusSeconds(1))
         );
-        given(repository.findCustomerOrders(any(), any(), org.mockito.ArgumentMatchers.anyInt())).willReturn(views);
+        given(repository.findCustomerOrders(any(), any(), anyInt())).willReturn(views);
         given(cursorCodec.encode(any())).willReturn("next-cursor");
 
         var result = service.listOrders("customer-001", 2, null);
@@ -110,7 +111,7 @@ class CustomerOrderQueryServiceTest {
                 Instant.parse("2026-01-03T00:00:00Z")
         ));
         given(cursorCodec.decode("cursor")).willReturn(cursor);
-        given(repository.findCustomerOrders(any(), any(), org.mockito.ArgumentMatchers.anyInt())).willReturn(views);
+        given(repository.findCustomerOrders(any(), any(), anyInt())).willReturn(views);
 
         var result = service.listOrders("customer-001", 2, "cursor");
 

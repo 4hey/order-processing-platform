@@ -27,7 +27,7 @@ import io.github._hey.order_processing_platform.ordering.domain.model.OrderId;
 
 @SpringBootTest
 @Testcontainers
-class JooqOrderQueryRepositoryIntegrationTest {
+class JooqCustomerOrderQueryRepositoryIntegrationTest {
 
     private static final Instant JAN_1 = Instant.parse("2026-01-01T00:00:00Z");
     private static final Instant JAN_2 = Instant.parse("2026-01-02T00:00:00Z");
