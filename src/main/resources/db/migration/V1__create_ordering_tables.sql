@@ -94,6 +94,3 @@ CREATE INDEX idx_outbox_messages_status_created_at
 
 CREATE INDEX idx_outbox_messages_status_processing_started_at
     ON outbox_messages (status, processing_started_at);
-
-CREATE INDEX idx_outbox_messages_aggregate
-    ON outbox_messages (aggregate_type, aggregate_id);

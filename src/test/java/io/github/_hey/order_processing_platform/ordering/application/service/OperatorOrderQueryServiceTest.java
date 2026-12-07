@@ -102,6 +102,23 @@ class OperatorOrderQueryServiceTest {
     }
 
     @Test
+    void returnsNullNextCursorWhenResultCountEqualsLimit() {
+        Instant createdAt = Instant.parse("2026-01-03T00:00:00Z");
+        List<OperatorOrderSummaryView> views = List.of(
+                new OperatorOrderSummaryView("order-001", "RECEIVED", createdAt, createdAt, false),
+                new OperatorOrderSummaryView("order-002", "RECEIVED", createdAt, createdAt, false)
+        );
+        given(repository.findIncompleteOrders(null, 3)).willReturn(views);
+
+        OperatorOrderListResult result = service.listIncompleteOrders(2, null);
+
+        assertThat(result.items()).containsExactlyElementsOf(views);
+        assertThat(result.nextCursor()).isNull();
+        verify(repository).findIncompleteOrders(null, 3);
+        verifyNoInteractions(cursorCodec);
+    }
+
+    @Test
     void returnsNullNextCursorOnLastPageAndDecodesProvidedCursor() {
         OrderListCursor cursor = new OrderListCursor(Instant.parse("2026-01-03T00:00:00Z"), "order-003");
         List<OperatorOrderSummaryView> views = List.of(new OperatorOrderSummaryView(
