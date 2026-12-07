@@ -104,6 +104,23 @@ class CustomerOrderQueryServiceTest {
     }
 
     @Test
+    void returnsNullNextCursorWhenResultCountEqualsLimit() {
+        Instant createdAt = Instant.parse("2026-01-03T00:00:00Z");
+        List<CustomerOrderSummaryView> views = List.of(
+                new CustomerOrderSummaryView("order-002", "CONFIRMED", createdAt, createdAt),
+                new CustomerOrderSummaryView("order-001", "CONFIRMED", createdAt, createdAt)
+        );
+        given(repository.findCustomerOrders(CustomerId.of("customer-001"), null, 3)).willReturn(views);
+
+        var result = service.listOrders("customer-001", 2, null);
+
+        assertThat(result.items()).containsExactlyElementsOf(views);
+        assertThat(result.nextCursor()).isNull();
+        verify(repository).findCustomerOrders(CustomerId.of("customer-001"), null, 3);
+        verifyNoInteractions(cursorCodec);
+    }
+
+    @Test
     void returnsNullNextCursorOnLastPageAndDecodesProvidedCursor() {
         OrderListCursor cursor = new OrderListCursor(Instant.parse("2026-01-03T00:00:00Z"), "order-003");
         List<CustomerOrderSummaryView> views = List.of(new CustomerOrderSummaryView(

@@ -22,6 +22,20 @@ class OrderListCursorTest {
     }
 
     @Test
+    void rejectsCreatedAtBelowOffsetDateTimeRange() {
+        assertThatThrownBy(() -> new OrderListCursor(Instant.MIN, "00000000-0000-0000-0000-000000000001"))
+                .isInstanceOf(InvalidOrderListCursorException.class)
+                .hasMessage("cursor is invalid");
+    }
+
+    @Test
+    void rejectsCreatedAtAboveOffsetDateTimeRange() {
+        assertThatThrownBy(() -> new OrderListCursor(Instant.MAX, "00000000-0000-0000-0000-000000000001"))
+                .isInstanceOf(InvalidOrderListCursorException.class)
+                .hasMessage("cursor is invalid");
+    }
+
+    @Test
     void rejectsMissingCreatedAt() {
         assertThatThrownBy(() -> new OrderListCursor(null, "00000000-0000-0000-0000-000000000001"))
                 .isInstanceOf(InvalidOrderListCursorException.class)
