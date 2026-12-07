@@ -48,3 +48,7 @@ CREATE INDEX idx_order_inspection_views_issue_type_resolved
 CREATE UNIQUE INDEX uq_order_inspection_views_unresolved_issue
     ON order_inspection_views (issue_type, issue_key)
     WHERE resolved = FALSE;
+
+CREATE INDEX idx_inspection_unresolved_detected_id
+    ON order_inspection_views (detected_at ASC, id ASC)
+    WHERE resolved = false;

@@ -18,6 +18,8 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 import jakarta.validation.ConstraintViolationException;
 
+import io.github._hey.order_processing_platform.ordering.application.exception.InvalidInspectionListCursorException;
+import io.github._hey.order_processing_platform.ordering.application.exception.InvalidInspectionListLimitException;
 import io.github._hey.order_processing_platform.ordering.application.exception.InvalidOrderListCursorException;
 import io.github._hey.order_processing_platform.ordering.application.exception.InvalidOrderListLimitException;
 import io.github._hey.order_processing_platform.ordering.application.exception.OrderNotFoundException;
@@ -96,6 +98,7 @@ public class RestExceptionHandler {
     }
 
     @ExceptionHandler({InvalidOrderListCursorException.class, InvalidOrderListLimitException.class,
+            InvalidInspectionListCursorException.class, InvalidInspectionListLimitException.class,
             InvalidRequestParameterException.class})
     public ResponseEntity<ApiProblemDetails> handleInvalidParameter(RuntimeException exception) {
         return problemResponse(
