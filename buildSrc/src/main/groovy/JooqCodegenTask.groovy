@@ -1,5 +1,6 @@
 import org.flywaydb.core.Flyway
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.InputDirectory
@@ -32,34 +33,49 @@ abstract class JooqCodegenTask extends DefaultTask {
 
     @TaskAction
     void generate() {
+        def names = ['CODEGEN_JDBC_URL', 'CODEGEN_DB_USERNAME', 'CODEGEN_DB_PASSWORD']
+        def connection = names.collect { System.getenv(it) }
+        if (connection.any { it != null }) {
+            def missing = names.findAll { !System.getenv(it)?.trim() }
+            if (!missing.isEmpty()) {
+                throw new GradleException("External codegen database configuration is incomplete. Missing or blank: ${missing.join(', ')}. Set all of ${names.join(', ')}")
+            }
+            migrateAndGenerate(connection[0], connection[1], connection[2])
+            return
+        }
+
         PostgreSQLContainer database = new PostgreSQLContainer(DockerImageName.parse('postgres:16-alpine'))
                 .withDatabaseName('ordering_codegen')
                 .withUsername('postgres')
                 .withPassword('postgres')
         try {
             database.start()
-            Flyway.configure()
-                    .dataSource(database.jdbcUrl, database.username, database.password)
-                    .locations("filesystem:${migrationDirectory.get().asFile.absolutePath}")
-                    .load()
-                    .migrate()
-
-            GenerationTool.generate(new Configuration()
-                    .withJdbc(new Jdbc()
-                            .withDriver('org.postgresql.Driver')
-                            .withUrl(database.jdbcUrl)
-                            .withUser(database.username)
-                            .withPassword(database.password))
-                    .withGenerator(new Generator()
-                            .withDatabase(new Database()
-                                    .withInputSchema('public')
-                                    .withExcludes('flyway_schema_history'))
-                            .withTarget(new Target()
-                                    .withPackageName(generatedPackage.get())
-                                    .withDirectory(outputDirectory.get().asFile.absolutePath)
-                                    .withClean(true))))
+            migrateAndGenerate(database.jdbcUrl, database.username, database.password)
         } finally {
             database.stop()
         }
+    }
+
+    private void migrateAndGenerate(String jdbcUrl, String username, String password) {
+        Flyway.configure()
+                .dataSource(jdbcUrl, username, password)
+                .locations("filesystem:${migrationDirectory.get().asFile.absolutePath}")
+                .load()
+                .migrate()
+
+        GenerationTool.generate(new Configuration()
+                .withJdbc(new Jdbc()
+                        .withDriver('org.postgresql.Driver')
+                        .withUrl(jdbcUrl)
+                        .withUser(username)
+                        .withPassword(password))
+                .withGenerator(new Generator()
+                        .withDatabase(new Database()
+                                .withInputSchema('public')
+                                .withExcludes('flyway_schema_history'))
+                        .withTarget(new Target()
+                                .withPackageName(generatedPackage.get())
+                                .withDirectory(outputDirectory.get().asFile.absolutePath)
+                                .withClean(true))))
     }
 }

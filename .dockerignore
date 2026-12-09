@@ -1,0 +1,12 @@
+.git
+.github
+.gradle
+**/build
+.idea
+.agents
+.codex
+.aws
+.env
+.env.*
+.DS_Store
+HELP.md
