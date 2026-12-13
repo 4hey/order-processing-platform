@@ -1,0 +1,7 @@
+services:
+  app:
+    environment:
+      # Relaxed binding: inventory.simulator.unavailable-product-ids (Set<String>)
+      INVENTORY_SIMULATOR_UNAVAILABLEPRODUCTIDS: "e2e-unavailable-product"
+      # Relaxed binding: payment.simulator.failed-customer-ids (Set<String>)
+      PAYMENT_SIMULATOR_FAILEDCUSTOMERIDS: "e2e-payment-fail"
