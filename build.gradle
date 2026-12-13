@@ -17,6 +17,11 @@ repositories {
 	mavenCentral()
 }
 
+// HTTP-only tests against an already running application; no main/test output dependency.
+sourceSets {
+	e2eTest {}
+}
+
 dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
 	implementation 'org.springframework.boot:spring-boot-starter-jooq'
@@ -39,6 +44,9 @@ dependencies {
 	testCompileOnly 'org.projectlombok:lombok'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testAnnotationProcessor 'org.projectlombok:lombok'
+	e2eTestImplementation 'org.junit.jupiter:junit-jupiter'
+	e2eTestImplementation 'tools.jackson.core:jackson-databind'
+	e2eTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 def jooqGeneratedSourceDirectory = layout.buildDirectory.dir('generated-src/jooq')
@@ -57,4 +65,17 @@ sourceSets {
 
 tasks.named('test') {
 	useJUnitPlatform()
+}
+
+tasks.register('e2eTest', Test) {
+	description = 'Runs HTTP E2E tests against an already running application.'
+	group = 'verification'
+	testClassesDirs = sourceSets.e2eTest.output.classesDirs
+	classpath = sourceSets.e2eTest.runtimeClasspath
+	useJUnitPlatform()
+	outputs.upToDateWhen { false }
+	outputs.doNotCacheIf('Results depend on the external application') { true }
+	systemProperty 'e2e.baseUrl', providers.gradleProperty('e2eBaseUrl')
+			.orElse(providers.environmentVariable('E2E_BASE_URL'))
+			.orElse('http://localhost:8080').get()
 }
